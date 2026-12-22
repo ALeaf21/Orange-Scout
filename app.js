@@ -1,0 +1,326 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, doc, collection, getDoc, getDocFromServer, getDocs, setDoc, updateDoc, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { firebaseConfig } from "./config.js";
+
+const fb = initializeApp(firebaseConfig), auth = getAuth(fb);
+const db = initializeFirestore(fb, { localCache: persistentLocalCache() });
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const id = () => Math.random().toString(36).slice(2, 10);
+const toast = m => { $('#toast').textContent = m; setTimeout(() => $('#toast').textContent = '', 3500); };
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { toast('Device storage is full. Submit entries or remove photos.'); return false; } };
+const ref = (...p) => doc(db, ...p);
+const all = async (...p) => (await getDocs(collection(db, ...p))).docs.map(d => ({ id: d.id, ...d.data() }));
+let user, T; // T = open team
+
+const F = (id, type, label, options, width = 'full') => ({ id, type, label, options: options || [], width, required: false });
+const DEFAULT = [
+  F('alliance','buttons','Alliance',['Red','Blue'],'half'),
+  F('start','dropdown','Starting position',['Trench L','Trench R','Bump L','Bump R','Center'],'half'),
+  F('autoFuel','counter','Auto fuel scored',null,'half'),
+  F('autoClimb','buttons','Auto climb',['No climb','Failed','L1'],'half'),
+  F('cycleFuel','number','Fuel per cycle',null,'half'),
+  F('cycles','counter','Cycles per match',null,'half'),
+  F('defense','rating','Defense (1 none, 5 shut down)'),
+  F('endgame','buttons','Endgame',['None','Failed','L1','L2','L3']),
+  F('broke','yesno','Broke down?'),
+  F('notes','paragraph','Notes'),
+  F('photo','photo','Photo')
+];
+const TYPES = { heading:'Section title', divider:'Divider', text:'Short answer', paragraph:'Paragraph', number:'Number', counter:'Counter', dropdown:'Dropdown', buttons:'Multiple choice', checks:'Checkboxes', yesno:'Yes / No', rating:'1–5 rating', slider:'Slider 0–10', photo:'Photo' };
+const HASOPT = ['dropdown','buttons','checks'], LAYOUT = ['heading','divider'];
+const boss = () => T.role !== 'member';
+const key = () => `e:${user.uid}:${T.id}`;
+
+$('#home').onclick = () => user && home();
+$('#out').onclick = () => signOut(auth);
+const net = () => $('#net').textContent = navigator.onLine ? 'Online' : 'Offline';
+addEventListener('online', net); addEventListener('offline', net); net();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+onAuthStateChanged(auth, u => {
+  user = u; $('#out').hidden = !u;
+  if (u) return home();
+  $('#app').innerHTML = '<h1>Scout with your team, even without Wi-Fi.</h1><button class="primary" id="in">Sign in with Google</button>';
+  $('#in').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => toast(e.message));
+});
+
+async function home() {
+  T = null;
+  const ck = 'teams:' + user.uid;
+  const draw = list => {
+    $('#app').innerHTML = `<div class="box row"><input id="tname" placeholder="New team name" maxlength="40"><button class="primary" id="make">Create team</button></div>
+    <div class="box row"><input id="code" placeholder="Join code"><button id="join">Join team</button></div>
+    <h2>Your teams</h2>${list.map(t => `<button class="box" style="display:block;width:100%" data-t="${esc(t.id)}">${esc(t.name)}</button>`).join('') || '<p>Create a team or enter a join code.</p>'}`;
+    $('#make').onclick = () => create().catch(e => toast(e.message));
+    $('#join').onclick = () => join().catch(() => toast('Could not join. Check the code and your connection.'));
+    document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => open(b.dataset.t));
+  };
+  draw(load(ck, []));
+  try { const l = await all('users', user.uid, 'teams'); save(ck, l); if (!T) draw(l); } catch {}
+}
+
+async function create() {
+  const name = $('#tname').value.trim();
+  if (!name || !navigator.onLine) return toast('Enter a name while online.');
+  const tid = id() + id(), code = id().slice(0, 6).toUpperCase(), b = writeBatch(db);
+  b.set(ref('teams', tid), { name, code, owner: user.uid, allowCustom: true, form: DEFAULT });
+  b.set(ref('teams', tid, 'members', user.uid), { name: user.displayName || user.email, role: 'owner', code });
+  b.set(ref('codes', code), { teamId: tid });
+  b.set(ref('users', user.uid, 'teams', tid), { name });
+  await b.commit(); open(tid);
+}
+
+async function join() {
+  const code = $('#code').value.trim().toUpperCase();
+  const c = await getDoc(ref('codes', code));
+  if (!c.exists()) return toast('No team has that code.');
+  const tid = c.data().teamId, m = ref('teams', tid, 'members', user.uid);
+  if (!(await getDocFromServer(m)).exists()) await setDoc(m, { name: user.displayName || user.email, role: 'member', code });
+  const name = (await getDoc(ref('teams', tid))).data().name;
+  await setDoc(ref('users', user.uid, 'teams', tid), { name });
+  open(tid);
+}
+
+async function open(tid, tab = 'scout') {
+  const ck = `team:${user.uid}:${tid}`;
+  let c = load(ck);
+  if (navigator.onLine) try {
+    const m = await getDocFromServer(ref('teams', tid, 'members', user.uid));
+    if (!m.exists()) { await deleteDoc(ref('users', user.uid, 'teams', tid)); localStorage.removeItem(ck); toast('You are no longer on that team.'); return home(); }
+    const t = await getDoc(ref('teams', tid));
+    const f = await getDoc(ref('teams', tid, 'forms', user.uid));
+    c = { id: tid, ...t.data(), role: m.data().role, custom: f.data()?.form || null };
+    save(ck, c);
+  } catch (e) { console.warn(e); }
+  if (!c) return toast('Open this team once while online first.');
+  T = c; show(tab);
+}
+
+function show(tab, arg) {
+  const tabs = { scout:'Scouting', entries:'Entries', form:'Edit form', ...(boss() && { people:'People', analysis:'Analysis' }) };
+  $('#app').innerHTML = `<h2>${boss() ? '👑 ' : ''}${esc(T.name)}</h2><p>Join code: <b>${esc(T.code)}</b></p>
+  <nav class="row">${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v}</button>`).join('')}</nav><section id="v"></section>`;
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => open(T.id, b.dataset.tab));
+  ({ scout, entries, form: editForm, people, analysis })[tab](arg);
+}
+
+/* ---------- Scouting ---------- */
+function input(f, v) {
+  const n = `data-f="${f.id}"`, o = f.options || [];
+  if (f.type === 'heading') return `<h3>${esc(f.label)}</h3>`;
+  if (f.type === 'divider') return '<hr>';
+  let h;
+  if (f.type === 'paragraph') h = `<textarea ${n} rows="3">${esc(v)}</textarea>`;
+  else if (f.type === 'dropdown') h = `<select ${n}><option value="">Choose…</option>${o.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  else if (['buttons','checks','yesno','rating'].includes(f.type)) {
+    const list = f.type === 'yesno' ? ['Yes','No'] : f.type === 'rating' ? ['1','2','3','4','5'] : o;
+    h = `<div class="row">${list.map(x => `<label><input type="${f.type === 'checks' ? 'checkbox' : 'radio'}" name="${f.id}" ${n} value="${esc(x)}" ${[].concat(v).includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`;
+  } else if (f.type === 'counter') h = `<div class="row" style="flex-wrap:nowrap"><button type="button" data-step="-1">−</button><input type="number" min="0" ${n} value="${esc(v ?? 0)}"><button type="button" data-step="1">+</button></div>`;
+  else if (f.type === 'slider') h = `<input type="range" min="0" max="10" ${n} value="${esc(v ?? 0)}" oninput="this.nextElementSibling.value=this.value"><output>${esc(v ?? 0)}</output>`;
+  else if (f.type === 'photo') h = `<input type="file" accept="image/*" data-photo="${f.id}"><input type="hidden" ${n} value="${esc(v)}">${v ? `<img src="${esc(v)}" alt="Saved photo">` : ''}`;
+  else h = `<input type="${f.type === 'number' ? 'number' : 'text'}" ${n} value="${esc(v)}">`;
+  return `<b>${esc(f.label)}${f.required ? ' *' : ''}</b>${h}`;
+}
+const fields = (form, vals) => form.map(f => `<div class="field ${f.width === 'half' ? '' : 'full'}">${input(f, vals[f.id])}</div>`).join('');
+
+const shrink = async file => {
+  const img = await createImageBitmap(file), s = Math.min(1, 800 / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement('canvas'), { width: img.width * s, height: img.height * s });
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', .6);
+};
+
+function scout(entry) {
+  const useCustom = T.allowCustom && T.custom && load('use:' + key()) === true;
+  const form = entry?.form || (useCustom ? T.custom : T.form);
+  $('#v').innerHTML = `${!entry && T.allowCustom && T.custom ? `<div class="row"><button id="d" class="${useCustom ? '' : 'on'}">Default form</button><button id="c" class="${useCustom ? 'on' : ''}">Custom form</button></div>` : ''}
+  <form class="box grid"><label>Match type<select name="type">${['Qual','Playoff','Practice'].map(x => `<option ${entry?.type === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+  <label>Match #<input name="match" type="number" min="1" required value="${esc(entry?.match)}"></label>
+  <label class="full">Team number<input name="team" type="number" min="1" required value="${esc(entry?.team)}"></label>
+  ${fields(form, entry?.values || {})}<button class="primary full">Save entry</button></form>`;
+  if ($('#d')) [['#d', false], ['#c', true]].forEach(([s, v]) => $(s).onclick = () => { save('use:' + key(), v); show('scout'); });
+  const el = $('#v form');
+  el.onclick = e => {
+    const s = e.target.dataset.step;
+    if (s) { const i = e.target.parentNode.querySelector('input'); i.value = Math.max(0, +i.value + +s); }
+  };
+  el.onchange = async e => {
+    const p = e.target.dataset.photo;
+    if (!p || !e.target.files[0]) return;
+    const url = await shrink(e.target.files[0]);
+    el.querySelector(`[data-f="${p}"]`).value = url;
+    toast('Photo added');
+  };
+  el.onsubmit = e => {
+    e.preventDefault();
+    const values = {};
+    for (const f of form) {
+      if (LAYOUT.includes(f.type)) continue;
+      const els = [...el.querySelectorAll(`[data-f="${f.id}"]`)];
+      let v = els[0]?.type === 'radio' || els[0]?.type === 'checkbox' ? els.filter(x => x.checked).map(x => x.value) : els[0]?.value ?? '';
+      if (Array.isArray(v) && f.type !== 'checks') v = v[0] || '';
+      if (f.required && !String(v)) return toast('Please fill in: ' + f.label);
+      values[f.id] = v;
+    }
+    const list = load(key(), []);
+    const rec = { id: entry?.id || id() + id(), type: el.type.value, match: el.match.value, team: String(+el.team.value), values, form, synced: false, at: Date.now() };
+    const i = list.findIndex(x => x.id === rec.id);
+    i < 0 ? list.push(rec) : list[i] = rec;
+    if (save(key(), list)) { toast('Saved on this device'); show(entry ? 'entries' : 'scout'); }
+  };
+}
+
+function entries() {
+  const list = load(key(), []), wait = list.filter(x => !x.synced);
+  $('#v').innerHTML = list.sort((a, b) => a.match - b.match).map(x => `<button class="box" style="display:block;width:100%" data-e="${x.id}">${esc(x.type)} match ${esc(x.match)}, team ${esc(x.team)}: ${x.synced ? 'submitted' : 'not submitted'}</button>`).join('') || '<p>No entries yet. Save one in Scouting.</p>';
+  $('#v').insertAdjacentHTML('beforeend', `<button class="primary" id="send" ${wait.length ? '' : 'disabled'}>Submit ${wait.length} entries</button>`);
+  document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => show('scout', list.find(x => x.id === b.dataset.e)));
+  $('#send').onclick = async () => {
+    if (!navigator.onLine) return toast('Connect to Wi-Fi to submit.');
+    $('#send').disabled = true;
+    try {
+      for (const x of wait) {
+        const { synced, ...data } = x;
+        await setDoc(ref('teams', T.id, 'entries', x.id), { ...data, uid: user.uid, by: user.displayName || user.email });
+        x.synced = true; save(key(), list);
+      }
+      toast('Entries submitted');
+    } catch (e) { toast('Submit failed: ' + e.message); }
+    show('entries');
+  };
+}
+
+/* ---------- Form builder ---------- */
+function editForm(mode) {
+  mode = mode || (boss() ? 'default' : 'custom');
+  const locked = mode === 'custom' && !T.allowCustom;
+  let form = structuredClone(mode === 'default' ? T.form : T.custom || T.form), from = null;
+  $('#v').innerHTML = `${boss() ? `<div class="row"><button id="md" class="${mode === 'default' ? 'on' : ''}">Team default</button><button id="mc" class="${mode === 'custom' ? 'on' : ''}">My custom</button><label><input type="checkbox" id="allow" ${T.allowCustom ? 'checked' : ''}> Members can use custom forms</label></div>` : ''}<div id="b"></div>`;
+  if (boss()) {
+    $('#md').onclick = () => show('form', 'default');
+    $('#mc').onclick = () => show('form', 'custom');
+    $('#allow').onchange = async e => {
+      try { if (!navigator.onLine) throw 0; await updateDoc(ref('teams', T.id), { allowCustom: e.target.checked }); open(T.id, 'form'); }
+      catch { e.target.checked = T.allowCustom; toast('Go online to change this.'); }
+    };
+  }
+  if (locked) return $('#b').textContent = 'Your manager turned custom forms off.';
+  const draw = () => {
+    $('#b').innerHTML = `<p>Drag a block onto the form, or tap it to add.</p><div class="row">${Object.entries(TYPES).map(([k, v]) => `<button draggable="true" data-new="${k}">+ ${v}</button>`).join('')}</div>
+    <div id="canvas" class="grid">${form.map((f, i) => `<div class="box drag ${f.width === 'half' ? '' : 'full'}" draggable="true" data-i="${i}"><small>${TYPES[f.type]}</small>
+    ${f.type === 'divider' ? '<hr>' : `<input data-k="label" value="${esc(f.label)}" aria-label="Question">`}
+    ${HASOPT.includes(f.type) ? `<input data-k="options" value="${esc(f.options.join(', '))}" aria-label="Options, comma separated">` : ''}
+    <div class="row"><button data-a="up">↑</button><button data-a="down">↓</button><button data-a="width">${f.width === 'half' ? 'Half' : 'Full'} width</button><button data-a="copy">Copy</button><button data-a="del">Delete</button>
+    ${LAYOUT.includes(f.type) ? '' : `<label><input type="checkbox" data-k="required" ${f.required ? 'checked' : ''}> Required</label>`}</div></div>`).join('')}</div>
+    <button class="primary" id="sf">Save form</button>`;
+    $('#sf').onclick = async () => {
+      if (!navigator.onLine) return toast('Go online to save the form.');
+      try {
+        if (mode === 'default') await updateDoc(ref('teams', T.id), { form });
+        else await setDoc(ref('teams', T.id, 'forms', user.uid), { form });
+        toast('Form saved'); open(T.id, 'scout');
+      } catch (e) { toast(e.message); }
+    };
+  };
+  const add = (type, at = form.length) => { form.splice(at, 0, F(id(), type, TYPES[type], HASOPT.includes(type) ? ['Option 1','Option 2'] : [])); draw(); };
+  const move = (a, b) => { if (b < 0 || b >= form.length) return; form.splice(b, 0, ...form.splice(a, 1)); draw(); };
+  const b = $('#b'), at = e => e.target.closest('[data-i]');
+  b.onclick = e => {
+    const { new: type, a } = e.target.dataset;
+    if (type) return add(type);
+    if (!a) return;
+    const i = +at(e).dataset.i;
+    if (a === 'up') move(i, i - 1);
+    else if (a === 'down') move(i, i + 1);
+    else {
+      if (a === 'del') form.splice(i, 1);
+      if (a === 'copy') form.splice(i + 1, 0, { ...structuredClone(form[i]), id: id() });
+      if (a === 'width') form[i].width = form[i].width === 'half' ? 'full' : 'half';
+      draw();
+    }
+  };
+  b.oninput = e => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    form[+at(e).dataset.i][k] = k === 'required' ? e.target.checked : k === 'options' ? e.target.value.split(',').map(s => s.trim()).filter(Boolean) : e.target.value;
+  };
+  b.ondragstart = e => { from = e.target.dataset.new || +e.target.dataset.i; e.dataTransfer.setData('text', ''); };
+  b.ondragover = e => e.preventDefault();
+  b.ondrop = e => {
+    e.preventDefault();
+    const to = at(e) ? +at(e).dataset.i : form.length;
+    if (typeof from === 'string') add(from, to);
+    else if (from !== null) move(from, Math.min(to, form.length - 1));
+    from = null;
+  };
+  draw();
+}
+
+/* ---------- People ---------- */
+async function people() {
+  try {
+    const list = await all('teams', T.id, 'members');
+    $('#v').innerHTML = list.map(m => `<div class="box row"><span>${m.role === 'member' ? '' : '👑 '}${esc(m.name)} (${esc(m.role)})</span>
+    ${m.role === 'owner' || m.id === user.uid ? '' : `<button data-r="${m.id}" data-to="${m.role === 'member' ? 'manager' : 'member'}">${m.role === 'member' ? 'Make manager' : 'Make member'}</button><button data-k="${m.id}">Remove</button>`}</div>`).join('');
+    const act = async (b, fn) => {
+      if (!navigator.onLine) return toast('Go online to manage people.');
+      try { await fn(); open(T.id, 'people'); } catch (e) { toast(e.message); }
+    };
+    document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => act(b, () => updateDoc(ref('teams', T.id, 'members', b.dataset.r), { role: b.dataset.to })));
+    document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
+      if (b.textContent !== 'Tap again to remove') return b.textContent = 'Tap again to remove';
+      act(b, () => deleteDoc(ref('teams', T.id, 'members', b.dataset.k)));
+    });
+  } catch { $('#v').textContent = 'Could not load people. Check your connection.'; }
+}
+
+/* ---------- Analysis ---------- */
+async function analysis() {
+  let data;
+  try { data = await all('teams', T.id, 'entries'); } catch { return $('#v').textContent = 'Could not load data. Check your connection.'; }
+  // Default questions share a column by id; custom ones merge by label.
+  const base = new Set(T.form.map(f => f.id)), cols = new Map();
+  const col = f => base.has(f.id) ? f.id : 'x:' + f.label.trim().toLowerCase();
+  T.form.filter(f => !LAYOUT.includes(f.type)).forEach(f => cols.set(f.id, { ...f, count: 0, base: true }));
+  data.forEach(e => e.form.filter(f => !LAYOUT.includes(f.type)).forEach(f => {
+    const k = col(f);
+    if (!cols.has(k)) cols.set(k, { ...f, count: 0 });
+    if (String(e.values[f.id] ?? '')) cols.get(k).count++;
+  }));
+  const order = [...cols].sort(([, a], [, b]) => a.base || b.base ? !!b.base - !!a.base : b.count - a.count);
+  let sort = 0, dir = 1, rows = [];
+  $('#v').innerHTML = `<div class="row"><input id="q" placeholder="Team numbers, e.g. 254, 2583"><select id="mt"><option value="">All match types</option><option>Qual</option><option>Playoff</option><option>Practice</option></select><input id="cq" placeholder="Filter columns by name"><button id="csv">Download CSV</button></div><div class="scroll" id="tb"></div>`;
+  const summary = (vals, type) => {
+    if (!vals.length) return '';
+    if (type === 'photo') return vals.length + ' photos';
+    if (['number','counter','rating','slider'].includes(type)) return +(vals.reduce((s, v) => s + +v, 0) / vals.length).toFixed(2);
+    if (['text','paragraph'].includes(type)) return vals.join(' | ');
+    const n = {};
+    vals.flat().forEach(v => n[v] = (n[v] || 0) + 1);
+    return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([v, c]) => `${v} ×${c}`).join(', ');
+  };
+  const draw = () => {
+    const q = $('#q').value.split(/[ ,]+/).filter(Boolean), type = $('#mt').value, cq = $('#cq').value.toLowerCase();
+    const shown = order.filter(([, c]) => c.label.toLowerCase().includes(cq));
+    const d = data.filter(e => (!q.length || q.includes(e.team)) && (!type || e.type === type));
+    rows = [...new Set(d.map(e => e.team))].map(t => {
+      const mine = d.filter(e => e.team === t);
+      return [t, mine.length, ...shown.map(([k, c]) => summary(mine.flatMap(e => e.form.filter(f => col(f) === k).map(f => e.values[f.id]).filter(v => String(v ?? ''))), c.type))];
+    });
+    rows.sort((a, b) => dir * String(a[sort] ?? '').localeCompare(String(b[sort] ?? ''), undefined, { numeric: true }));
+    const head = ['Team', 'Entries', ...shown.map(([, c]) => c.label)];
+    $('#tb').innerHTML = `<table><tr>${head.map((h, i) => `<th data-s="${i}">${esc(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(v => `<td title="${esc(v)}">${esc(v)}</td>`).join('')}</tr>`).join('')}</table>`;
+    rows.unshift(head);
+  };
+  $('#q').oninput = $('#mt').onchange = $('#cq').oninput = draw;
+  $('#tb').onclick = e => { const s = e.target.dataset.s; if (s === undefined) return; dir = sort === +s ? -dir : 1; sort = +s; draw(); };
+  $('#csv').onclick = () => {
+    const cell = v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' })), download: 'scouting.csv' });
+    a.click();
+  };
+  draw();
+}

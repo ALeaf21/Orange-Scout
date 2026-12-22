@@ -1,8 +1,9 @@
 {
   "name": "Orange-Scout",
-  "short_name": "OrangeScout",
-  "start_url": "./index.html",
+  "short_name": "Scout",
+  "start_url": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ff6b00"
+  "background_color": "#fff8f2",
+  "theme_color": "#ff6b00",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }
