@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, doc, collection, getDoc, getDocFromServer, getDocs, setDoc, updateDoc, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
 
@@ -43,8 +43,22 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 onAuthStateChanged(auth, u => {
   user = u; $('#out').hidden = !u;
   if (u) return home();
-  $('#app').innerHTML = '<h1>Scout with your team, even without Wi-Fi.</h1><button class="primary" id="in">Sign in with Google</button>';
-  $('#in').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => toast(e.message));
+  $('#app').innerHTML = `<h1>Scout with your team, even without Wi-Fi.</h1>
+  <form class="box" id="login"><p><input id="em" type="email" placeholder="Email" autocomplete="email" required></p>
+  <p><input id="pw" type="password" placeholder="Password (6+ characters)" autocomplete="current-password"></p>
+  <p><input id="nm" placeholder="Your name (new accounts only)" autocomplete="name"></p>
+  <div class="row"><button class="primary">Sign in</button><button type="button" id="new">Create account</button><button type="button" id="reset">Set or reset password</button></div></form>
+  <button id="in">Sign in with Google (computer)</button>`;
+  const fail = e => toast({ 'auth/invalid-credential': 'Wrong email or password.', 'auth/email-already-in-use': 'That email has an account. Use Set or reset password.', 'auth/weak-password': 'Use at least 6 characters.', 'auth/invalid-email': 'Enter a valid email.' }[e.code] || e.message);
+  const em = () => $('#em').value.trim(), pw = () => $('#pw').value;
+  $('#login').onsubmit = e => { e.preventDefault(); signInWithEmailAndPassword(auth, em(), pw()).catch(fail); };
+  $('#new').onclick = async () => {
+    const name = $('#nm').value.trim();
+    if (!name) return toast('Enter your name.');
+    try { const c = await createUserWithEmailAndPassword(auth, em(), pw()); await updateProfile(c.user, { displayName: name }); } catch (e) { fail(e); }
+  };
+  $('#reset').onclick = () => sendPasswordResetEmail(auth, em()).then(() => toast('Check your email (and spam) for the link.')).catch(fail);
+  $('#in').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(fail);
 });
 
 async function home() {
