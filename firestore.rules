@@ -18,7 +18,7 @@ service cloud.firestore {
       allow get: if member();
       allow create: if request.auth != null && request.resource.data.owner == request.auth.uid;
       allow update: if boss()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['form', 'allowCustom']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['form', 'allowCustom', 'color']);
 
       match /members/{u} {
         allow read: if request.auth != null && (request.auth.uid == u || member());
@@ -29,6 +29,8 @@ service cloud.firestore {
           && request.resource.data.role in ['manager', 'member']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
         allow delete: if boss() && resource.data.role != 'owner';
+        allow update: if request.auth.uid == u
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
       }
       match /forms/{u} {
         allow read: if member() && (request.auth.uid == u || boss());

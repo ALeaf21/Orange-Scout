@@ -30,9 +30,21 @@ const DEFAULT = [
   F('notes','paragraph','Notes'),
   F('photo','photo','Photo')
 ];
-const TYPES = { heading:'Section title', divider:'Divider', text:'Short answer', paragraph:'Paragraph', number:'Number', counter:'Counter', dropdown:'Dropdown', buttons:'Multiple choice', checks:'Checkboxes', yesno:'Yes / No', rating:'1–5 rating', slider:'Slider 0–10', photo:'Photo' };
+const TYPES = { heading:'Section title', divider:'Divider', text:'Short answer', paragraph:'Paragraph', number:'Number', counter:'Counter', dropdown:'Dropdown', buttons:'Multiple choice', checks:'Checkboxes', yesno:'Yes / No', timer:'Stopwatch', rating:'1–5 rating', slider:'Slider 0–10', photo:'Photo' };
 const HASOPT = ['dropdown','buttons','checks'], LAYOUT = ['heading','divider'];
 const boss = () => T.role !== 'member';
+const svg = d => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const ICON = { scout:'M12 3v4M12 17v4M3 12h4M17 12h4M7 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0', entries:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1', form:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', people:'M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8M2 21v-3h14v3M16 4a4 4 0 0 1 0 7M18 15h4v6', analysis:'M4 21V11M10 21V3M16 21v-7M22 21H2', crown:'M3 18h18L22 6l-6 5l-4-7l-4 7l-6-5z' };
+const prefs = load('prefs', {});
+function theme(team) {
+  const r = document.documentElement, c = team || prefs.accent || '#ffd400';
+  const [x, y, z] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  r.style.setProperty('--acc', c);
+  r.style.setProperty('--on', x * .299 + y * .587 + z * .114 > 140 ? '#000' : '#fff');
+  r.dataset.theme = prefs.theme || '';
+  r.dataset.size = prefs.size || '';
+}
+theme();
 const key = () => `e:${user.uid}:${T.id}`;
 
 $('#home').onclick = () => user && home();
@@ -59,13 +71,42 @@ function googleButton(el, use) {
   document.head.append(tag);
 }
 
+function forgot(prefill) {
+  $('#app').innerHTML = `<h1>Reset password</h1><form class="panel" id="rf"><p>Enter your account email and we will send a reset link.</p>
+  <input id="re" type="email" required placeholder="you@example.com" value="${esc(prefill.includes('@') ? prefill : '')}"><button class="primary">Send reset link</button></form>
+  <p>Username accounts have no email, so they cannot be reset here. Ask your app admin.</p><button id="back">Back to sign in</button>`;
+  $('#back').onclick = () => location.reload();
+  $('#rf').onsubmit = e => { e.preventDefault(); sendPasswordResetEmail(auth, $('#re').value.trim()).then(() => toast('If that account exists, a link was sent. Check spam.')).catch(fail); };
+}
+
 function account() {
-  T = null;
+  T = null; theme();
   const has = p => user.providerData.some(x => x.providerId === p);
   const nameOnly = user.email.endsWith(FAKE);
-  $('#app').innerHTML = `<h2>Account</h2><p>${nameOnly ? 'Username: <b>' + esc(user.email.replace(FAKE, '')) : 'Email: <b>' + esc(user.email)}</b></p>
-  <div class="box"><p>${has('google.com') ? 'Google is linked.' : 'Link Google to sign in with one tap.'}</p><div id="g"></div></div>
-  <form class="box" id="pwf"><p><input id="np" type="password" minlength="6" required placeholder="${has('password') ? 'New password' : 'Add a password'}" autocomplete="new-password"></p><button class="primary">Save password</button></form>`;
+  const pick = (k, label, o) => `<label>${label}<select data-p="${k}">${Object.entries(o).map(([v, t]) => `<option value="${v}" ${(prefs[k] || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  $('#app').innerHTML = `<h1>Settings</h1><p>${nameOnly ? 'Username: <b>' + esc(user.email.replace(FAKE, '')) : 'Email: <b>' + esc(user.email)}</b></p>
+  <h2>Look</h2><div class="panel grid">${pick('theme', 'Theme', { '': 'Match device', light: 'White', dark: 'Black', contrast: 'High contrast' })}${pick('size', 'Text size', { '': 'Standard', large: 'Large', huge: 'Extra large' })}
+  <label>Your accent color<input type="color" id="ac" value="${prefs.accent || '#ffd400'}"></label><button id="rc">Reset to yellow</button></div>
+  <h2>Profile</h2><form class="panel" id="nf"><input id="dn" required maxlength="40" value="${esc(user.displayName)}" aria-label="Display name"><button>Save name</button></form>
+  <h2>Sign-in</h2><div class="panel"><p>${has('google.com') ? 'Google is linked.' : 'Link Google to sign in with one tap.'}</p><div id="g"></div></div>
+  <form class="panel" id="pwf"><input id="np" type="password" minlength="6" required placeholder="${has('password') ? 'New password' : 'Add a password'}" autocomplete="new-password"><button>Save password</button></form>
+  <h2>Data</h2><button id="bk">Download a backup of entries on this device</button>`;
+  document.querySelectorAll('[data-p]').forEach(el => el.onchange = () => { prefs[el.dataset.p] = el.value; save('prefs', prefs); theme(); });
+  $('#ac').oninput = e => { prefs.accent = e.target.value; save('prefs', prefs); theme(); };
+  $('#rc').onclick = () => { delete prefs.accent; save('prefs', prefs); account(); };
+  $('#nf').onsubmit = async e => {
+    e.preventDefault();
+    const name = $('#dn').value.trim();
+    try {
+      await updateProfile(user, { displayName: name });
+      for (const t of load('teams:' + user.uid, [])) await updateDoc(ref('teams', t.id, 'members', user.uid), { name });
+      toast('Name saved');
+    } catch (err) { fail(err); }
+  };
+  $('#bk').onclick = () => {
+    const data = Object.keys(localStorage).filter(k => k.startsWith(`e:${user.uid}:`)).map(k => ({ team: k.split(':')[2], entries: load(k, []) }));
+    Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' })), download: 'scout-backup.json' }).click();
+  };
   if (!has('google.com')) googleButton($('#g'), async c => { await linkWithCredential(user, c); toast('Google linked'); account(); });
   $('#pwf').onsubmit = async e => {
     e.preventDefault();
@@ -77,9 +118,6 @@ function account() {
     } catch (err) { fail(err); }
   };
 }
-const net = () => $('#net').textContent = navigator.onLine ? 'Online' : 'Offline';
-addEventListener('online', net); addEventListener('offline', net); net();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 onAuthStateChanged(auth, u => {
   user = u; $('#out').hidden = $('#acct').hidden = !u;
@@ -98,26 +136,30 @@ onAuthStateChanged(auth, u => {
     if (!id.includes('@') && !/^[a-z0-9_.]{3,20}$/i.test(id)) return toast('Username: 3 to 20 letters, numbers, _ or .');
     try { const c = await createUserWithEmailAndPassword(auth, toEmail(id), pw()); await updateProfile(c.user, { displayName: name }); } catch (e) { fail(e); }
   };
-  $('#reset').onclick = () => {
-    if (!em().includes('@')) return toast('Username accounts have no email reset. Ask your app admin.');
-    sendPasswordResetEmail(auth, em()).then(() => toast('Check your email (and spam).')).catch(fail);
-  };
+  $('#reset').onclick = () => forgot(em());
   googleButton($('#g'), c => signInWithCredential(auth, c));
 });
 
 async function home() {
-  T = null;
+  T = null; theme();
   const ck = 'teams:' + user.uid;
   const draw = list => {
-    $('#app').innerHTML = `<div class="box row"><input id="tname" placeholder="New team name" maxlength="40"><button class="primary" id="make">Create team</button></div>
-    <div class="box row"><input id="code" placeholder="Join code"><button id="join">Join team</button></div>
-    <h2>Your teams</h2>${list.map(t => `<button class="box" style="display:block;width:100%" data-t="${esc(t.id)}">${esc(t.name)}</button>`).join('') || '<p>Create a team or enter a join code.</p>'}`;
+    const mine = list.map(t => ({ ...t, e: load(`e:${user.uid}:${t.id}`, []) }));
+    const total = mine.reduce((n, t) => n + t.e.length, 0), wait = mine.reduce((n, t) => n + t.e.filter(x => !x.synced).length, 0);
+    const last = mine.find(t => t.id === prefs.last);
+    $('#app').innerHTML = `<section class="hero"><p class="kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>${esc(user.displayName || 'Scout')}</h1>
+    ${last ? `<button class="primary" data-t="${esc(last.id)}">${svg(ICON.scout)} Scout for ${esc(last.name)}</button>` : ''}</section>
+    <dl class="stats"><div><dt>Teams</dt><dd>${list.length}</dd></div><div><dt>Entries on this device</dt><dd>${total}</dd></div><div class="${wait ? 'hot' : ''}"><dt>Waiting to submit</dt><dd>${wait}</dd></div></dl>
+    <h2>Your teams</h2>${mine.map((t, i) => `<button class="line" data-t="${esc(t.id)}"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(t.name)}</span><small>${t.e.filter(x => !x.synced).length} waiting</small></button>`).join('') || '<p>No teams yet. Start one or enter a code below.</p>'}
+    <div class="grid"><div class="panel"><h3>Start a team</h3><input id="tname" placeholder="Team name" maxlength="40"><button class="primary" id="make">Create team</button></div>
+    <div class="panel"><h3>Join a team</h3><input id="code" placeholder="6-character code" autocapitalize="characters"><button id="join">Join team</button></div></div>
+    <h2>Before an event</h2><ol class="steps"><li>Open each team once while online.</li><li>Add the app to your home screen.</li><li>Scout offline, then submit on Wi-Fi.</li></ol>`;
     $('#make').onclick = () => create().catch(e => toast(e.message));
     $('#join').onclick = () => join().catch(() => toast('Could not join. Check the code and your connection.'));
     document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => open(b.dataset.t));
   };
   draw(load(ck, []));
-  try { const l = await all('users', user.uid, 'teams'); save(ck, l); if (!T) draw(l); } catch {}
+  try { const l = await all('users', user.uid, 'teams'); save(ck, l); if (!T && $('#make')) draw(l); } catch {}
 }
 
 async function create() {
@@ -158,10 +200,17 @@ async function open(tid, tab = 'scout') {
 }
 
 function show(tab, arg) {
+  theme(T.color); prefs.last = T.id; save('prefs', prefs);
   const tabs = { scout:'Scouting', entries:'Entries', form:'Edit form', ...(boss() && { people:'People', analysis:'Analysis' }) };
-  $('#app').innerHTML = `<h2>${boss() ? '👑 ' : ''}${esc(T.name)}</h2><p>Join code: <b>${esc(T.code)}</b></p>
-  <nav class="row">${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v}</button>`).join('')}</nav><section id="v"></section>`;
+  $('#app').innerHTML = `<div class="teamhead"><h1>${boss() ? svg(ICON.crown) : ''} ${esc(T.name)}</h1><button id="copy">Code <b>${esc(T.code)}</b> · Copy</button>
+  ${boss() ? `<label>Team color <input type="color" id="tc" value="${esc(T.color || '#ffd400')}"></label>` : ''}</div>
+  <nav>${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${svg(ICON[k])}<span>${v}</span></button>`).join('')}</nav><section id="v"></section>`;
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => open(T.id, b.dataset.tab));
+  $('#copy').onclick = () => navigator.clipboard.writeText(T.code).then(() => toast('Code copied'));
+  if ($('#tc')) $('#tc').onchange = async e => {
+    try { if (!navigator.onLine) throw 0; await updateDoc(ref('teams', T.id), { color: e.target.value }); T.color = e.target.value; theme(T.color); toast('Team color saved'); }
+    catch { toast('Could not save. Check connection and rules.'); }
+  };
   ({ scout, entries, form: editForm, people, analysis })[tab](arg);
 }
 
@@ -175,12 +224,13 @@ function input(f, v) {
   else if (f.type === 'dropdown') h = `<select ${n}><option value="">Choose…</option>${o.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
   else if (['buttons','checks','yesno','rating'].includes(f.type)) {
     const list = f.type === 'yesno' ? ['Yes','No'] : f.type === 'rating' ? ['1','2','3','4','5'] : o;
-    h = `<div class="row">${list.map(x => `<label><input type="${f.type === 'checks' ? 'checkbox' : 'radio'}" name="${f.id}" ${n} value="${esc(x)}" ${[].concat(v).includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`;
-  } else if (f.type === 'counter') h = `<div class="row" style="flex-wrap:nowrap"><button type="button" data-step="-1">−</button><input type="number" min="0" ${n} value="${esc(v ?? 0)}"><button type="button" data-step="1">+</button></div>`;
-  else if (f.type === 'slider') h = `<input type="range" min="0" max="10" ${n} value="${esc(v ?? 0)}" oninput="this.nextElementSibling.value=this.value"><output>${esc(v ?? 0)}</output>`;
+    h = `<div class="row chips">${list.map(x => `<label><input type="${f.type === 'checks' ? 'checkbox' : 'radio'}" name="${f.id}" ${n} value="${esc(x)}" ${[].concat(v).includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`;
+  } else if (f.type === 'counter') h = `<div class="row" style="flex-wrap:nowrap"><button type="button" data-step="-${+f.step || 1}">−</button><input type="number" min="0" ${n} value="${esc(v ?? 0)}"><button type="button" data-step="${+f.step || 1}">+</button></div>`;
+  else if (f.type === 'slider') h = `<input type="range" min="0" max="${+f.max || 10}" ${n} value="${esc(v ?? 0)}" oninput="this.nextElementSibling.value=this.value"><output>${esc(v ?? 0)}</output>`;
+  else if (f.type === 'timer') h = `<div class="row" style="flex-wrap:nowrap"><input type="number" step="0.1" ${n} value="${esc(v ?? 0)}" aria-label="Seconds"><button type="button" data-timer>Start / stop</button></div>`;
   else if (f.type === 'photo') h = `<input type="file" accept="image/*" data-photo="${f.id}"><input type="hidden" ${n} value="${esc(v)}">${v ? `<img src="${esc(v)}" alt="Saved photo">` : ''}`;
   else h = `<input type="${f.type === 'number' ? 'number' : 'text'}" ${n} value="${esc(v)}">`;
-  return `<b>${esc(f.label)}${f.required ? ' *' : ''}</b>${h}`;
+  return `<b>${esc(f.label)}${f.required ? ' *' : ''}</b>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}${h}`;
 }
 const fields = (form, vals) => form.map(f => `<div class="field ${f.width === 'half' ? '' : 'full'}">${input(f, vals[f.id])}</div>`).join('');
 
@@ -202,6 +252,11 @@ function scout(entry) {
   if ($('#d')) [['#d', false], ['#c', true]].forEach(([s, v]) => $(s).onclick = () => { save('use:' + key(), v); show('scout'); });
   const el = $('#v form');
   el.onclick = e => {
+    if ('timer' in e.target.dataset) {
+      const b = e.target, i = b.parentNode.querySelector('input');
+      if (b.tick) { clearInterval(b.tick); b.tick = 0; b.classList.remove('on'); }
+      else { const t = Date.now() - i.value * 1000; b.classList.add('on'); b.tick = setInterval(() => i.value = ((Date.now() - t) / 1000).toFixed(1), 100); }
+    }
     const s = e.target.dataset.step;
     if (s) { const i = e.target.parentNode.querySelector('input'); i.value = Math.max(0, +i.value + +s); }
   };
@@ -255,7 +310,7 @@ function entries() {
 function editForm(mode) {
   mode = mode || (boss() ? 'default' : 'custom');
   const locked = mode === 'custom' && !T.allowCustom;
-  let form = structuredClone(mode === 'default' ? T.form : T.custom || T.form), from = null;
+  let form = structuredClone(mode === 'default' ? T.form : T.custom || T.form), from = null, gone = null;
   $('#v').innerHTML = `${boss() ? `<div class="row"><button id="md" class="${mode === 'default' ? 'on' : ''}">Team default</button><button id="mc" class="${mode === 'custom' ? 'on' : ''}">My custom</button><label><input type="checkbox" id="allow" ${T.allowCustom ? 'checked' : ''}> Members can use custom forms</label></div>` : ''}<div id="b"></div>`;
   if (boss()) {
     $('#md').onclick = () => show('form', 'default');
@@ -271,9 +326,14 @@ function editForm(mode) {
     <div id="canvas" class="grid">${form.map((f, i) => `<div class="box drag ${f.width === 'half' ? '' : 'full'}" draggable="true" data-i="${i}"><small>${TYPES[f.type]}</small>
     ${f.type === 'divider' ? '<hr>' : `<input data-k="label" value="${esc(f.label)}" aria-label="Question">`}
     ${HASOPT.includes(f.type) ? `<input data-k="options" value="${esc(f.options.join(', '))}" aria-label="Options, comma separated">` : ''}
+    ${LAYOUT.includes(f.type) ? '' : `<input data-k="hint" value="${esc(f.hint)}" placeholder="Help text for scouts (optional)">`}
+    ${f.type === 'counter' ? `<label>Count by<input type="number" min="1" data-k="step" value="${esc(f.step || 1)}"></label>` : ''}${f.type === 'slider' ? `<label>Highest value<input type="number" min="1" data-k="max" value="${esc(f.max || 10)}"></label>` : ''}
     <div class="row"><button data-a="up">↑</button><button data-a="down">↓</button><button data-a="width">${f.width === 'half' ? 'Half' : 'Full'} width</button><button data-a="copy">Copy</button><button data-a="del">Delete</button>
     ${LAYOUT.includes(f.type) ? '' : `<label><input type="checkbox" data-k="required" ${f.required ? 'checked' : ''}> Required</label>`}</div></div>`).join('')}</div>
-    <button class="primary" id="sf">Save form</button>`;
+    <div class="row"><button class="primary" id="sf">Save form</button><button id="pv">Preview</button><button id="std">Load standard form</button>${gone ? '<button id="undo">Undo delete</button>' : ''}</div><div id="pre" class="grid panel" hidden></div>`;
+    $('#pv').onclick = () => { $('#pre').hidden = !$('#pre').hidden; $('#pre').innerHTML = fields(form, {}); };
+    $('#std').onclick = () => { form = structuredClone(DEFAULT); draw(); };
+    if (gone) $('#undo').onclick = () => { form.splice(gone[0], 0, gone[1]); gone = null; draw(); };
     $('#sf').onclick = async () => {
       if (!navigator.onLine) return toast('Go online to save the form.');
       try {
@@ -294,7 +354,7 @@ function editForm(mode) {
     if (a === 'up') move(i, i - 1);
     else if (a === 'down') move(i, i + 1);
     else {
-      if (a === 'del') form.splice(i, 1);
+      if (a === 'del') gone = [i, ...form.splice(i, 1)];
       if (a === 'copy') form.splice(i + 1, 0, { ...structuredClone(form[i]), id: id() });
       if (a === 'width') form[i].width = form[i].width === 'half' ? 'full' : 'half';
       draw();
@@ -321,7 +381,7 @@ function editForm(mode) {
 async function people() {
   try {
     const list = await all('teams', T.id, 'members');
-    $('#v').innerHTML = list.map(m => `<div class="box row"><span>${m.role === 'member' ? '' : '👑 '}${esc(m.name)} (${esc(m.role)})</span>
+    $('#v').innerHTML = list.map(m => `<div class="box row"><span>${m.role === 'member' ? '' : svg(ICON.crown)} ${esc(m.name)} (${esc(m.role)})</span>
     ${m.role === 'owner' || m.id === user.uid ? '' : `<button data-r="${m.id}" data-to="${m.role === 'member' ? 'manager' : 'member'}">${m.role === 'member' ? 'Make manager' : 'Make member'}</button><button data-k="${m.id}">Remove</button>`}</div>`).join('');
     const act = async (b, fn) => {
       if (!navigator.onLine) return toast('Go online to manage people.');
@@ -354,7 +414,7 @@ async function analysis() {
   const summary = (vals, type) => {
     if (!vals.length) return '';
     if (type === 'photo') return vals.length + ' photos';
-    if (['number','counter','rating','slider'].includes(type)) return +(vals.reduce((s, v) => s + +v, 0) / vals.length).toFixed(2);
+    if (['number','counter','rating','slider','timer'].includes(type)) return +(vals.reduce((s, v) => s + +v, 0) / vals.length).toFixed(2);
     if (['text','paragraph'].includes(type)) return vals.join(' | ');
     const n = {};
     vals.flat().forEach(v => n[v] = (n[v] || 0) + 1);
