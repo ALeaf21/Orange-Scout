@@ -1,4 +1,4 @@
-const CACHE = 'orange-scout-v3';
+const CACHE = 'orange-scout-v4';
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.json', 'icon.svg', SDK + 'app.js', SDK + 'auth.js', SDK + 'firestore.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });

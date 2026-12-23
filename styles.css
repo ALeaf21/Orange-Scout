@@ -1,5 +1,5 @@
 /* Retro desktop: Poolsuite-style windows with Susan Kare-style pixel icons. */
-:root{--bg:#f3ead8;--card:#fffdf6;--fg:#171412;--mute:#5d554c;--acc:#ffd400;--on:#000;color-scheme:light}
+:root{--bg:#f3ead8;--card:#fffdf6;--fg:#171412;--mute:#5d554c;--acc:#ff7a00;--on:#000;color-scheme:light}
 :root[data-theme=night]{--bg:#1d1b2b;--card:#29263b;--fg:#f4ecdc;--mute:#bdb6cc;color-scheme:dark}
 :root[data-theme=light]{--bg:#fff;--card:#fff;--fg:#000;--mute:#444}
 :root[data-theme=dark]{--bg:#000;--card:#111;--fg:#fff;--mute:#bbb;color-scheme:dark}
@@ -70,3 +70,19 @@ img{max-width:100%;max-height:160px}
 #toast:not(:empty){padding:12px;background:var(--acc);color:var(--on);border:3px solid #000;box-shadow:5px 5px 0 #000;font-size:1.2rem}
 @media(max-width:560px){.grid>*{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* details in the accent color */
+header{border-bottom-color:var(--acc)}h2::before{content:'';display:inline-block;width:.6em;height:.6em;margin-right:.4em;background:var(--acc)}
+.kicker{border-bottom:3px solid var(--acc);display:inline-block}
+.line{border-left:16px solid var(--team)}
+/* scouting: one card per question */
+.scouting form.box{background:none;border:0;box-shadow:none;padding:0;counter-reset:q}
+.scouting form.box>label,.scouting .q{background:var(--card);border:3px solid var(--fg);border-top:10px solid var(--acc);border-radius:8px;box-shadow:4px 4px 0 var(--fg);padding:12px}
+.scouting .q{counter-increment:q}
+.scouting .q>b::before{content:counter(q,decimal-leading-zero);display:inline-block;background:var(--acc);color:var(--on);border:2px solid var(--fg);padding:0 6px;margin-right:8px;font-family:'Pixelify Sans',monospace}
+.scouting h3{border-bottom:4px solid var(--acc)}
+.scouting .chips label::before,.dd label span::before{content:'';width:10px;height:10px;border:2px solid currentColor;margin-right:8px;display:inline-block;flex:none}
+.scouting .chips label:has(:checked)::before,.dd label:has(:checked) span::before{background:currentColor}
+.chips label:has([value=Red]){border-color:#d62828;border-width:4px}
+.chips label:has([value=Blue]){border-color:#1d5fd1;border-width:4px}
+.chips label:has([value=Red]:checked){background:#d62828;color:#fff}
+.chips label:has([value=Blue]:checked){background:#1d5fd1;color:#fff}

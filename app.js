@@ -38,7 +38,7 @@ const ICON = { scout:'183C5AE7E75A3C18', entries:'00DF00DF00DF0000', form:'060F1
 const svg = hex => `<svg class="i" viewBox="0 0 8 8" aria-hidden="true"><path d="${hex.match(/../g).map((r, y) => [...parseInt(r, 16).toString(2).padStart(8, '0')].map((b, x) => +b ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')}"/></svg>`;
 const prefs = load('prefs', {});
 function theme() {
-  const r = document.documentElement, c = prefs.accent || '#ffd400';
+  const r = document.documentElement, c = prefs.accent || '#ff7a00';
   r.style.setProperty('--acc', c);
   r.style.setProperty('--on', ink(c));
   r.dataset.theme = prefs.theme || '';
@@ -47,6 +47,7 @@ function theme() {
 function ink(c) { const [x, y, z] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); return x * .299 + y * .587 + z * .114 > 140 ? '#000' : '#fff'; }
 
 /* ---------- Rewards ---------- */
+const TEAM = '#ff7a00'; // default team color
 const RANKS = ['Rookie','Spotter','Analyst','Strategist','Drive Coach','Legend'];
 const stats = () => load('xp:' + user.uid, { xp: 0, saved: 0, sent: 0 });
 function meter() {
@@ -124,7 +125,7 @@ function account() {
   const pick = (k, label, o) => `<label>${label}<select data-p="${k}">${Object.entries(o).map(([v, t]) => `<option value="${v}" ${(prefs[k] || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   $('#app').innerHTML = `<h1>Settings</h1><p>${nameOnly ? 'Username: <b>' + esc(user.email.replace(FAKE, '')) : 'Email: <b>' + esc(user.email)}</b></p>
   <h2>Look</h2><div class="panel grid">${pick('theme', 'Theme', { '': 'Lofi day', night: 'Lofi night', light: 'Black on white', dark: 'White on black', contrast: 'High contrast' })}${pick('size', 'Text size', { '': 'Standard', large: 'Large', huge: 'Extra large' })}
-  ${pick('sound', 'Sounds', { '': 'On', off: 'Off' })}<label>Your accent color<input type="color" id="ac" value="${prefs.accent || '#ffd400'}"></label><button id="rc">Reset to yellow</button></div>
+  ${pick('sound', 'Sounds', { '': 'On', off: 'Off' })}<label>Your accent color<input type="color" id="ac" value="${prefs.accent || '#ff7a00'}"></label><button id="rc">Reset to orange</button></div>
   <h2>Profile</h2><form class="panel" id="nf"><input id="dn" required maxlength="40" value="${esc(user.displayName)}" aria-label="Display name"><button>Save name</button></form>
   <h2>Sign-in</h2><div class="panel"><p>${has('google.com') ? 'Google is linked.' : 'Link Google to sign in with one tap.'}</p><div id="g"></div></div>
   <form class="panel" id="pwf"><input id="np" type="password" minlength="6" required placeholder="${has('password') ? 'New password' : 'Add a password'}" autocomplete="new-password"><button>Save password</button></form>
@@ -188,7 +189,7 @@ async function home() {
     $('#app').innerHTML = `<section class="hero"><p class="kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>${esc(user.displayName || 'Scout')}</h1>
     ${last ? `<button class="primary" data-t="${esc(last.id)}">${svg(ICON.scout)} Scout for ${esc(last.name)}</button>` : ''}</section>${meter()}
     <dl class="stats"><div><dt>Teams</dt><dd>${list.length}</dd></div><div><dt>Entries on this device</dt><dd>${total}</dd></div><div class="${wait ? 'hot' : ''}"><dt>Waiting to submit</dt><dd>${wait}</dd></div></dl>
-    <h2>Your teams</h2>${mine.map((t, i) => `<button class="line" data-t="${esc(t.id)}"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(t.name)}</span><small>${t.e.filter(x => !x.synced).length} waiting</small></button>`).join('') || '<p>No teams yet. Start one or enter a code below.</p>'}
+    <h2>Your teams</h2>${mine.map((t, i) => `<button class="line" style="--team:${esc(t.color || TEAM)}" data-t="${esc(t.id)}"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(t.name)}</span><small>${t.e.filter(x => !x.synced).length} waiting</small></button>`).join('') || '<p>No teams yet. Start one or enter a code below.</p>'}
     <div class="grid"><div class="panel"><h3>Start a team</h3><input id="tname" placeholder="Team name" maxlength="40"><button class="primary" id="make">Create team</button></div>
     <div class="panel"><h3>Join a team</h3><input id="code" placeholder="6-character code" autocapitalize="characters"><button id="join">Join team</button></div></div>
     <h2>Before an event</h2><ol class="steps"><li>Open each team once while online.</li><li>Add the app to your home screen.</li><li>Scout offline, then submit on Wi-Fi.</li></ol>`;
@@ -197,7 +198,11 @@ async function home() {
     document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => open(b.dataset.t));
   };
   draw(load(ck, []));
-  try { const l = await all('users', user.uid, 'teams'); save(ck, l); if (!T && $('#make')) draw(l); } catch {}
+  try {
+    const l = await all('users', user.uid, 'teams');
+    await Promise.all(l.map(async t => { try { t.color = (await getDoc(ref('teams', t.id))).data().color || ''; } catch {} }));
+    save(ck, l); if (!T && $('#make') && !$('#tname').value && !$('#code').value) draw(l);
+  } catch {}
 }
 
 async function create() {
@@ -240,8 +245,8 @@ async function open(tid, tab = 'scout') {
 function show(tab, arg) {
   theme(); prefs.last = T.id; save('prefs', prefs);
   const tabs = { scout:'Scouting', entries:'Entries', form:'Edit form', ...(boss() && { people:'People', analysis:'Analysis' }) };
-  $('#app').innerHTML = `<div class="teamhead win" style="--team:${esc(T.color || '#000000')};--tink:${ink(T.color || '#000000')}"><h1>${boss() ? svg(ICON.crown) : ''} ${esc(T.name)}</h1><button id="copy">Code <b>${esc(T.code)}</b> · Copy</button>
-  ${boss() ? `<label>Team color <input type="color" id="tc" value="${esc(T.color || '#000000')}"></label>` : ''}</div>
+  $('#app').innerHTML = `<div class="teamhead win" style="--team:${esc(T.color || TEAM)};--tink:${ink(T.color || TEAM)}"><h1>${boss() ? svg(ICON.crown) : ''} ${esc(T.name)}</h1><button id="copy">Code <b>${esc(T.code)}</b> · Copy</button>
+  ${boss() ? `<label>Team color <input type="color" id="tc" value="${esc(T.color || TEAM)}"></label>` : ''}</div>
   <nav>${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${svg(ICON[k])}<span>${v}</span></button>`).join('')}</nav><section id="v"></section>`;
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => open(T.id, b.dataset.tab));
   $('#copy').onclick = () => navigator.clipboard.writeText(T.code).then(() => toast('Code copied'));
@@ -270,7 +275,7 @@ function input(f, v) {
   else h = `<input type="${f.type === 'number' ? 'number' : 'text'}" ${n} value="${esc(v)}">`;
   return `<b>${esc(f.label)}${f.required ? ' *' : ''}</b>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}${h}`;
 }
-const fields = (form, vals) => form.map(f => `<div class="field ${f.width === 'half' ? '' : 'full'}">${input(f, vals[f.id])}</div>`).join('');
+const fields = (form, vals) => form.map(f => `<div class="field ${LAYOUT.includes(f.type) ? '' : 'q'} ${f.width === 'half' ? '' : 'full'}">${input(f, vals[f.id])}</div>`).join('');
 
 const shrink = async file => {
   const img = await createImageBitmap(file), s = Math.min(1, 800 / Math.max(img.width, img.height));
@@ -282,9 +287,11 @@ const shrink = async file => {
 function scout(entry) {
   const useCustom = T.allowCustom && T.custom && load('use:' + key()) === true;
   const form = entry?.form || (useCustom ? T.custom : T.form);
+  const tc = T.color || TEAM;
+  $('#v').className = 'scouting';
+  $('#v').style.cssText = `--acc:${tc};--on:${ink(tc)}`;
   $('#v').innerHTML = `${!entry && T.allowCustom && T.custom ? `<div class="row"><button id="d" class="${useCustom ? '' : 'on'}">Default form</button><button id="c" class="${useCustom ? 'on' : ''}">Custom form</button></div>` : ''}
-  <div class="meter sticky" aria-label="Form progress"><i id="bar"></i></div><form class="box grid"><div class="full row chips" role="radiogroup" aria-label="Match type">${['Qual','Playoff','Practice'].map(x => `<label><input type="radio" name="type" value="${x}" ${(entry?.type || 'Qual') === x ? 'checked' : ''}>${x}</label>`).join('')}</div>
-  <label>Match #<input name="match" type="number" min="1" required value="${esc(entry?.match)}"></label>
+  <div class="meter sticky" aria-label="Form progress"><i id="bar"></i></div><form class="box grid"><label>Qual match #<input name="match" type="number" min="1" required value="${esc(entry?.match)}"></label>
   <label class="full">Team number<input name="team" type="number" min="1" required value="${esc(entry?.team)}"></label>
   ${fields(form, entry?.values || {})}<button class="primary full">Save entry</button></form>`;
   if ($('#d')) [['#d', false], ['#c', true]].forEach(([s, v]) => $(s).onclick = () => { save('use:' + key(), v); show('scout'); });
@@ -328,7 +335,7 @@ function scout(entry) {
       values[f.id] = v;
     }
     const list = load(key(), []);
-    const rec = { id: entry?.id || id() + id(), type: el.type.value, match: el.match.value, team: String(+el.team.value), values, form, synced: false, at: Date.now() };
+    const rec = { id: entry?.id || id() + id(), match: el.match.value, team: String(+el.team.value), values, form, synced: false, at: Date.now() };
     const i = list.findIndex(x => x.id === rec.id);
     i < 0 ? list.push(rec) : list[i] = rec;
     if (save(key(), list)) { entry ? toast('Changes saved') : reward('saved', 1); show(entry ? 'entries' : 'scout'); }
@@ -337,7 +344,7 @@ function scout(entry) {
 
 function entries() {
   const list = load(key(), []), wait = list.filter(x => !x.synced);
-  $('#v').innerHTML = list.sort((a, b) => a.match - b.match).map(x => `<button class="box" style="display:block;width:100%" data-e="${x.id}">${esc(x.type)} match ${esc(x.match)}, team ${esc(x.team)}: ${x.synced ? 'submitted' : 'not submitted'}</button>`).join('') || '<p>No entries yet. Save one in Scouting.</p>';
+  $('#v').innerHTML = list.sort((a, b) => a.match - b.match).map(x => `<button class="box" style="display:block;width:100%" data-e="${x.id}">Qual ${esc(x.match)}, team ${esc(x.team)}: ${x.synced ? 'submitted' : 'not submitted'}</button>`).join('') || '<p>No entries yet. Save one in Scouting.</p>';
   $('#v').insertAdjacentHTML('beforeend', `<button class="primary" id="send" ${wait.length ? '' : 'disabled'}>Submit ${wait.length} entries</button>`);
   document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => show('scout', list.find(x => x.id === b.dataset.e)));
   $('#send').onclick = async () => {
@@ -459,7 +466,7 @@ async function analysis() {
   }));
   const order = [...cols].sort(([, a], [, b]) => a.base || b.base ? !!b.base - !!a.base : b.count - a.count);
   let sort = 0, dir = 1, rows = [];
-  $('#v').innerHTML = `<div class="row"><input id="q" placeholder="Team numbers, e.g. 254, 2583"><select id="mt"><option value="">All match types</option><option>Qual</option><option>Playoff</option><option>Practice</option></select><input id="cq" placeholder="Filter columns by name"><button id="csv">Download CSV</button></div><div class="scroll" id="tb"></div>`;
+  $('#v').innerHTML = `<div class="row"><input id="q" placeholder="Team numbers, e.g. 254, 2583"><input id="cq" placeholder="Filter columns by name"><button id="csv">Download CSV</button></div><div class="scroll" id="tb"></div>`;
   const summary = (vals, type) => {
     if (!vals.length) return '';
     if (type === 'photo') return vals.length + ' photos';
@@ -470,9 +477,9 @@ async function analysis() {
     return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([v, c]) => `${v} ×${c}`).join(', ');
   };
   const draw = () => {
-    const q = $('#q').value.split(/[ ,]+/).filter(Boolean), type = $('#mt').value, cq = $('#cq').value.toLowerCase();
+    const q = $('#q').value.split(/[ ,]+/).filter(Boolean), cq = $('#cq').value.toLowerCase();
     const shown = order.filter(([, c]) => c.label.toLowerCase().includes(cq));
-    const d = data.filter(e => (!q.length || q.includes(e.team)) && (!type || e.type === type));
+    const d = data.filter(e => (!q.length || q.includes(e.team)));
     rows = [...new Set(d.map(e => e.team))].map(t => {
       const mine = d.filter(e => e.team === t);
       return [t, mine.length, ...shown.map(([k, c]) => summary(mine.flatMap(e => e.form.filter(f => col(f) === k).map(f => e.values[f.id]).filter(v => String(v ?? ''))), c.type))];
@@ -482,7 +489,7 @@ async function analysis() {
     $('#tb').innerHTML = `<table><tr>${head.map((h, i) => `<th data-s="${i}">${esc(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(v => `<td title="${esc(v)}">${esc(v)}</td>`).join('')}</tr>`).join('')}</table>`;
     rows.unshift(head);
   };
-  $('#q').oninput = $('#mt').onchange = $('#cq').oninput = draw;
+  $('#q').oninput = $('#cq').oninput = draw;
   $('#tb').onclick = e => { const s = e.target.dataset.s; if (s === undefined) return; dir = sort === +s ? -dir : 1; sort = +s; draw(); };
   $('#csv').onclick = () => {
     const cell = v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
