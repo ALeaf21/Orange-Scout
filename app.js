@@ -33,16 +33,54 @@ const DEFAULT = [
 const TYPES = { heading:'Section title', divider:'Divider', text:'Short answer', paragraph:'Paragraph', number:'Number', counter:'Counter', dropdown:'Dropdown', buttons:'Multiple choice', checks:'Checkboxes', yesno:'Yes / No', timer:'Stopwatch', rating:'1–5 rating', slider:'Slider 0–10', photo:'Photo' };
 const HASOPT = ['dropdown','buttons','checks'], LAYOUT = ['heading','divider'];
 const boss = () => T.role !== 'member';
-const svg = d => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-const ICON = { scout:'M12 3v4M12 17v4M3 12h4M17 12h4M7 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0', entries:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1', form:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', people:'M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8M2 21v-3h14v3M16 4a4 4 0 0 1 0 7M18 15h4v6', analysis:'M4 21V11M10 21V3M16 21v-7M22 21H2', crown:'M3 18h18L22 6l-6 5l-4-7l-4 7l-6-5z' };
+// 8x8 pixel icons, one hex byte per row.
+const ICON = { scout:'183C5AE7E75A3C18', entries:'00DF00DF00DF0000', form:'060F1E3C78F0E0C0', people:'6666006 6FFFFFF00'.replace(' ',''), analysis:'03031B1BDBDBDBFF', crown:'0099DBFFFFFF00FF' };
+const svg = hex => `<svg class="i" viewBox="0 0 8 8" aria-hidden="true"><path d="${hex.match(/../g).map((r, y) => [...parseInt(r, 16).toString(2).padStart(8, '0')].map((b, x) => +b ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')}"/></svg>`;
 const prefs = load('prefs', {});
-function theme(team) {
-  const r = document.documentElement, c = team || prefs.accent || '#ffd400';
-  const [x, y, z] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+function theme() {
+  const r = document.documentElement, c = prefs.accent || '#ffd400';
   r.style.setProperty('--acc', c);
-  r.style.setProperty('--on', x * .299 + y * .587 + z * .114 > 140 ? '#000' : '#fff');
+  r.style.setProperty('--on', ink(c));
   r.dataset.theme = prefs.theme || '';
   r.dataset.size = prefs.size || '';
+}
+function ink(c) { const [x, y, z] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); return x * .299 + y * .587 + z * .114 > 140 ? '#000' : '#fff'; }
+
+/* ---------- Rewards ---------- */
+const RANKS = ['Rookie','Spotter','Analyst','Strategist','Drive Coach','Legend'];
+const stats = () => load('xp:' + user.uid, { xp: 0, saved: 0, sent: 0 });
+function meter() {
+  const g = stats(), lv = Math.floor(g.xp / 100) + 1;
+  const badges = [['First scout', g.saved >= 1], ['10 matches', g.saved >= 10], ['50 matches', g.saved >= 50], ['Uploader', g.sent >= 1]];
+  return `<div class="win"><h3>Level ${lv}: ${RANKS[Math.min(lv - 1, RANKS.length - 1)]}</h3><div class="meter"><i style="width:${g.xp % 100}%"></i></div><p>${100 - g.xp % 100} XP to next level</p><div class="row">${badges.map(([n, got]) => `<span class="badge ${got ? 'got' : ''}">${n}${got ? '' : ' (locked)'}</span>`).join('')}</div></div>`;
+}
+let audio;
+function blip(notes) {
+  if (prefs.sound === 'off') return;
+  try {
+    audio ||= new AudioContext(); audio.resume();
+    notes.forEach((hz, i) => {
+      const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + i * .07;
+      o.type = 'square'; o.frequency.value = hz; v.gain.setValueAtTime(.04, t); v.gain.exponentialRampToValueAtTime(.001, t + .07);
+      o.connect(v).connect(audio.destination); o.start(t); o.stop(t + .08);
+    });
+  } catch {}
+}
+function reward(kind, n) {
+  const g = stats(), before = Math.floor(g.xp / 100);
+  const bonus = Math.random() < .2 ? 10 : 0, gain = (kind === 'saved' ? 10 : 15) * n + bonus;
+  g.xp += gain; g[kind] += n; save('xp:' + user.uid, g);
+  const up = Math.floor(g.xp / 100) > before;
+  blip(up || bonus ? [523, 659, 784, 1047] : [660, 880]);
+  navigator.vibrate?.(30);
+  toast(`${up ? 'Level up! ' : bonus ? 'Lucky bonus! ' : ''}+${gain} XP`);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < (up ? 70 : 24); i++) {
+    const p = document.body.appendChild(document.createElement('b'));
+    p.className = 'bit';
+    p.style.cssText = `left:${Math.random() * 100}vw;background:${i % 2 ? 'var(--acc)' : 'var(--fg)'};animation-delay:${Math.random() * .3}s`;
+    setTimeout(() => p.remove(), 1600);
+  }
 }
 theme();
 const key = () => `e:${user.uid}:${T.id}`;
@@ -85,8 +123,8 @@ function account() {
   const nameOnly = user.email.endsWith(FAKE);
   const pick = (k, label, o) => `<label>${label}<select data-p="${k}">${Object.entries(o).map(([v, t]) => `<option value="${v}" ${(prefs[k] || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   $('#app').innerHTML = `<h1>Settings</h1><p>${nameOnly ? 'Username: <b>' + esc(user.email.replace(FAKE, '')) : 'Email: <b>' + esc(user.email)}</b></p>
-  <h2>Look</h2><div class="panel grid">${pick('theme', 'Theme', { '': 'Match device', light: 'White', dark: 'Black', contrast: 'High contrast' })}${pick('size', 'Text size', { '': 'Standard', large: 'Large', huge: 'Extra large' })}
-  <label>Your accent color<input type="color" id="ac" value="${prefs.accent || '#ffd400'}"></label><button id="rc">Reset to yellow</button></div>
+  <h2>Look</h2><div class="panel grid">${pick('theme', 'Theme', { '': 'Lofi day', night: 'Lofi night', light: 'Black on white', dark: 'White on black', contrast: 'High contrast' })}${pick('size', 'Text size', { '': 'Standard', large: 'Large', huge: 'Extra large' })}
+  ${pick('sound', 'Sounds', { '': 'On', off: 'Off' })}<label>Your accent color<input type="color" id="ac" value="${prefs.accent || '#ffd400'}"></label><button id="rc">Reset to yellow</button></div>
   <h2>Profile</h2><form class="panel" id="nf"><input id="dn" required maxlength="40" value="${esc(user.displayName)}" aria-label="Display name"><button>Save name</button></form>
   <h2>Sign-in</h2><div class="panel"><p>${has('google.com') ? 'Google is linked.' : 'Link Google to sign in with one tap.'}</p><div id="g"></div></div>
   <form class="panel" id="pwf"><input id="np" type="password" minlength="6" required placeholder="${has('password') ? 'New password' : 'Add a password'}" autocomplete="new-password"><button>Save password</button></form>
@@ -148,7 +186,7 @@ async function home() {
     const total = mine.reduce((n, t) => n + t.e.length, 0), wait = mine.reduce((n, t) => n + t.e.filter(x => !x.synced).length, 0);
     const last = mine.find(t => t.id === prefs.last);
     $('#app').innerHTML = `<section class="hero"><p class="kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>${esc(user.displayName || 'Scout')}</h1>
-    ${last ? `<button class="primary" data-t="${esc(last.id)}">${svg(ICON.scout)} Scout for ${esc(last.name)}</button>` : ''}</section>
+    ${last ? `<button class="primary" data-t="${esc(last.id)}">${svg(ICON.scout)} Scout for ${esc(last.name)}</button>` : ''}</section>${meter()}
     <dl class="stats"><div><dt>Teams</dt><dd>${list.length}</dd></div><div><dt>Entries on this device</dt><dd>${total}</dd></div><div class="${wait ? 'hot' : ''}"><dt>Waiting to submit</dt><dd>${wait}</dd></div></dl>
     <h2>Your teams</h2>${mine.map((t, i) => `<button class="line" data-t="${esc(t.id)}"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(t.name)}</span><small>${t.e.filter(x => !x.synced).length} waiting</small></button>`).join('') || '<p>No teams yet. Start one or enter a code below.</p>'}
     <div class="grid"><div class="panel"><h3>Start a team</h3><input id="tname" placeholder="Team name" maxlength="40"><button class="primary" id="make">Create team</button></div>
@@ -200,15 +238,15 @@ async function open(tid, tab = 'scout') {
 }
 
 function show(tab, arg) {
-  theme(T.color); prefs.last = T.id; save('prefs', prefs);
+  theme(); prefs.last = T.id; save('prefs', prefs);
   const tabs = { scout:'Scouting', entries:'Entries', form:'Edit form', ...(boss() && { people:'People', analysis:'Analysis' }) };
-  $('#app').innerHTML = `<div class="teamhead"><h1>${boss() ? svg(ICON.crown) : ''} ${esc(T.name)}</h1><button id="copy">Code <b>${esc(T.code)}</b> · Copy</button>
-  ${boss() ? `<label>Team color <input type="color" id="tc" value="${esc(T.color || '#ffd400')}"></label>` : ''}</div>
+  $('#app').innerHTML = `<div class="teamhead win" style="--team:${esc(T.color || '#000000')};--tink:${ink(T.color || '#000000')}"><h1>${boss() ? svg(ICON.crown) : ''} ${esc(T.name)}</h1><button id="copy">Code <b>${esc(T.code)}</b> · Copy</button>
+  ${boss() ? `<label>Team color <input type="color" id="tc" value="${esc(T.color || '#000000')}"></label>` : ''}</div>
   <nav>${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${svg(ICON[k])}<span>${v}</span></button>`).join('')}</nav><section id="v"></section>`;
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => open(T.id, b.dataset.tab));
   $('#copy').onclick = () => navigator.clipboard.writeText(T.code).then(() => toast('Code copied'));
   if ($('#tc')) $('#tc').onchange = async e => {
-    try { if (!navigator.onLine) throw 0; await updateDoc(ref('teams', T.id), { color: e.target.value }); T.color = e.target.value; theme(T.color); toast('Team color saved'); }
+    try { if (!navigator.onLine) throw 0; await updateDoc(ref('teams', T.id), { color: e.target.value }); T.color = e.target.value; show(tab, arg); toast('Team color saved'); }
     catch { toast('Could not save. Check connection and rules.'); }
   };
   ({ scout, entries, form: editForm, people, analysis })[tab](arg);
@@ -221,7 +259,7 @@ function input(f, v) {
   if (f.type === 'divider') return '<hr>';
   let h;
   if (f.type === 'paragraph') h = `<textarea ${n} rows="3">${esc(v)}</textarea>`;
-  else if (f.type === 'dropdown') h = `<select ${n}><option value="">Choose…</option>${o.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  else if (f.type === 'dropdown') h = `<details class="dd"><summary>${esc(v || 'Choose…')}</summary><div>${o.map(x => `<label><input type="radio" name="${f.id}" ${n} value="${esc(x)}" ${x === v ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}</div></details>`;
   else if (['buttons','checks','yesno','rating'].includes(f.type)) {
     const list = f.type === 'yesno' ? ['Yes','No'] : f.type === 'rating' ? ['1','2','3','4','5'] : o;
     h = `<div class="row chips">${list.map(x => `<label><input type="${f.type === 'checks' ? 'checkbox' : 'radio'}" name="${f.id}" ${n} value="${esc(x)}" ${[].concat(v).includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`;
@@ -245,22 +283,33 @@ function scout(entry) {
   const useCustom = T.allowCustom && T.custom && load('use:' + key()) === true;
   const form = entry?.form || (useCustom ? T.custom : T.form);
   $('#v').innerHTML = `${!entry && T.allowCustom && T.custom ? `<div class="row"><button id="d" class="${useCustom ? '' : 'on'}">Default form</button><button id="c" class="${useCustom ? 'on' : ''}">Custom form</button></div>` : ''}
-  <form class="box grid"><label>Match type<select name="type">${['Qual','Playoff','Practice'].map(x => `<option ${entry?.type === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+  <div class="meter sticky" aria-label="Form progress"><i id="bar"></i></div><form class="box grid"><div class="full row chips" role="radiogroup" aria-label="Match type">${['Qual','Playoff','Practice'].map(x => `<label><input type="radio" name="type" value="${x}" ${(entry?.type || 'Qual') === x ? 'checked' : ''}>${x}</label>`).join('')}</div>
   <label>Match #<input name="match" type="number" min="1" required value="${esc(entry?.match)}"></label>
   <label class="full">Team number<input name="team" type="number" min="1" required value="${esc(entry?.team)}"></label>
   ${fields(form, entry?.values || {})}<button class="primary full">Save entry</button></form>`;
   if ($('#d')) [['#d', false], ['#c', true]].forEach(([s, v]) => $(s).onclick = () => { save('use:' + key(), v); show('scout'); });
   const el = $('#v form');
+  const progress = () => {
+    const all = new Set(), done = new Set();
+    el.querySelectorAll('[data-f]').forEach(i => { all.add(i.dataset.f); if (i.type === 'radio' || i.type === 'checkbox' ? i.checked : i.value && i.value !== '0') done.add(i.dataset.f); });
+    $('#bar').style.width = (all.size ? done.size / all.size * 100 : 0) + '%';
+  };
+  el.oninput = progress; progress();
   el.onclick = e => {
+    const dd = e.target.closest('.dd label');
+    if (dd && e.detail) setTimeout(() => dd.closest('.dd').open = false);
     if ('timer' in e.target.dataset) {
       const b = e.target, i = b.parentNode.querySelector('input');
       if (b.tick) { clearInterval(b.tick); b.tick = 0; b.classList.remove('on'); }
       else { const t = Date.now() - i.value * 1000; b.classList.add('on'); b.tick = setInterval(() => i.value = ((Date.now() - t) / 1000).toFixed(1), 100); }
     }
     const s = e.target.dataset.step;
-    if (s) { const i = e.target.parentNode.querySelector('input'); i.value = Math.max(0, +i.value + +s); }
+    if (s) { const i = e.target.parentNode.querySelector('input'); i.value = Math.max(0, +i.value + +s); blip([+s > 0 ? 880 : 330]); i.classList.remove('bump'); void i.offsetWidth; i.classList.add('bump'); progress(); }
   };
   el.onchange = async e => {
+    const dd = e.target.closest('.dd');
+    if (dd) dd.querySelector('summary').textContent = e.target.value;
+    progress();
     const p = e.target.dataset.photo;
     if (!p || !e.target.files[0]) return;
     const url = await shrink(e.target.files[0]);
@@ -282,7 +331,7 @@ function scout(entry) {
     const rec = { id: entry?.id || id() + id(), type: el.type.value, match: el.match.value, team: String(+el.team.value), values, form, synced: false, at: Date.now() };
     const i = list.findIndex(x => x.id === rec.id);
     i < 0 ? list.push(rec) : list[i] = rec;
-    if (save(key(), list)) { toast('Saved on this device'); show(entry ? 'entries' : 'scout'); }
+    if (save(key(), list)) { entry ? toast('Changes saved') : reward('saved', 1); show(entry ? 'entries' : 'scout'); }
   };
 }
 
@@ -300,7 +349,7 @@ function entries() {
         await setDoc(ref('teams', T.id, 'entries', x.id), { ...data, uid: user.uid, by: user.displayName || user.email });
         x.synced = true; save(key(), list);
       }
-      toast('Entries submitted');
+      reward('sent', wait.length);
     } catch (e) { toast('Submit failed: ' + e.message); }
     show('entries');
   };
