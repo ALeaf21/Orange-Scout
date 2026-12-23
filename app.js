@@ -1,7 +1,8 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, signInWithCredential, linkWithCredential, EmailAuthProvider, updatePassword, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, doc, collection, getDoc, getDocFromServer, getDocs, setDoc, updateDoc, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig } from "./config.js";
+import * as cfg from "./config.js";
+const { firebaseConfig } = cfg;
 
 const fb = initializeApp(firebaseConfig), auth = getAuth(fb);
 const db = initializeFirestore(fb, { localCache: persistentLocalCache() });
@@ -36,29 +37,72 @@ const key = () => `e:${user.uid}:${T.id}`;
 
 $('#home').onclick = () => user && home();
 $('#out').onclick = () => signOut(auth);
+$('#out').insertAdjacentHTML('beforebegin', '<button id="acct" hidden>Account</button>');
+$('#acct').onclick = () => account();
+
+// Accounts without email use a hidden address on your own Firebase domain.
+const FAKE = `@${firebaseConfig.projectId}.firebaseapp.com`;
+const toEmail = v => v.includes('@') ? v : v.toLowerCase() + FAKE;
+const MSG = { 'auth/invalid-credential': 'Wrong username, email or password.', 'auth/email-already-in-use': 'That username or email is taken. Try signing in.', 'auth/weak-password': 'Use at least 6 characters.', 'auth/invalid-email': 'Check the username or email.', 'auth/credential-already-in-use': 'That Google account already has its own Orange-Scout account.', 'auth/requires-recent-login': 'Sign out, sign in again, then retry.' };
+const fail = e => toast(MSG[e.code] || e.message);
+
+// Google's own button: works without the firebaseapp.com redirect that fails on iPhone.
+function googleButton(el, use) {
+  if (!cfg.googleClientId) return el.textContent = 'Google sign-in is not set up yet.';
+  const render = () => {
+    if (!el.isConnected) return;
+    google.accounts.id.initialize({ client_id: cfg.googleClientId, callback: r => use(GoogleAuthProvider.credential(r.credential)).catch(fail) });
+    google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', width: 280 });
+  };
+  if (window.google?.accounts) return render();
+  const tag = Object.assign(document.createElement('script'), { src: 'https://accounts.google.com/gsi/client', onload: render, onerror: () => el.textContent = 'Google sign-in needs an internet connection.' });
+  document.head.append(tag);
+}
+
+function account() {
+  T = null;
+  const has = p => user.providerData.some(x => x.providerId === p);
+  const nameOnly = user.email.endsWith(FAKE);
+  $('#app').innerHTML = `<h2>Account</h2><p>${nameOnly ? 'Username: <b>' + esc(user.email.replace(FAKE, '')) : 'Email: <b>' + esc(user.email)}</b></p>
+  <div class="box"><p>${has('google.com') ? 'Google is linked.' : 'Link Google to sign in with one tap.'}</p><div id="g"></div></div>
+  <form class="box" id="pwf"><p><input id="np" type="password" minlength="6" required placeholder="${has('password') ? 'New password' : 'Add a password'}" autocomplete="new-password"></p><button class="primary">Save password</button></form>`;
+  if (!has('google.com')) googleButton($('#g'), async c => { await linkWithCredential(user, c); toast('Google linked'); account(); });
+  $('#pwf').onsubmit = async e => {
+    e.preventDefault();
+    const pw = $('#np').value;
+    try {
+      if (has('password')) await updatePassword(user, pw);
+      else await linkWithCredential(user, EmailAuthProvider.credential(user.email, pw));
+      toast('Password saved'); account();
+    } catch (err) { fail(err); }
+  };
+}
 const net = () => $('#net').textContent = navigator.onLine ? 'Online' : 'Offline';
 addEventListener('online', net); addEventListener('offline', net); net();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 onAuthStateChanged(auth, u => {
-  user = u; $('#out').hidden = !u;
+  user = u; $('#out').hidden = $('#acct').hidden = !u;
   if (u) return home();
   $('#app').innerHTML = `<h1>Scout with your team, even without Wi-Fi.</h1>
-  <form class="box" id="login"><p><input id="em" type="email" placeholder="Email" autocomplete="email" required></p>
-  <p><input id="pw" type="password" placeholder="Password (6+ characters)" autocomplete="current-password"></p>
+  <form class="box" id="login"><p><input id="em" placeholder="Username or email" autocomplete="username" autocapitalize="none" required></p>
+  <p><input id="pw" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" required></p>
   <p><input id="nm" placeholder="Your name (new accounts only)" autocomplete="name"></p>
-  <div class="row"><button class="primary">Sign in</button><button type="button" id="new">Create account</button><button type="button" id="reset">Set or reset password</button></div></form>
-  <button id="in">Sign in with Google (computer)</button>`;
-  const fail = e => toast({ 'auth/invalid-credential': 'Wrong email or password.', 'auth/email-already-in-use': 'That email has an account. Use Set or reset password.', 'auth/weak-password': 'Use at least 6 characters.', 'auth/invalid-email': 'Enter a valid email.' }[e.code] || e.message);
+  <div class="row"><button class="primary">Sign in</button><button type="button" id="new">Create account</button><button type="button" id="reset">Forgot password</button></div></form>
+  <div id="g"></div>`;
   const em = () => $('#em').value.trim(), pw = () => $('#pw').value;
-  $('#login').onsubmit = e => { e.preventDefault(); signInWithEmailAndPassword(auth, em(), pw()).catch(fail); };
+  $('#login').onsubmit = e => { e.preventDefault(); signInWithEmailAndPassword(auth, toEmail(em()), pw()).catch(fail); };
   $('#new').onclick = async () => {
-    const name = $('#nm').value.trim();
+    const id = em(), name = $('#nm').value.trim();
     if (!name) return toast('Enter your name.');
-    try { const c = await createUserWithEmailAndPassword(auth, em(), pw()); await updateProfile(c.user, { displayName: name }); } catch (e) { fail(e); }
+    if (!id.includes('@') && !/^[a-z0-9_.]{3,20}$/i.test(id)) return toast('Username: 3 to 20 letters, numbers, _ or .');
+    try { const c = await createUserWithEmailAndPassword(auth, toEmail(id), pw()); await updateProfile(c.user, { displayName: name }); } catch (e) { fail(e); }
   };
-  $('#reset').onclick = () => sendPasswordResetEmail(auth, em()).then(() => toast('Check your email (and spam) for the link.')).catch(fail);
-  $('#in').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(fail);
+  $('#reset').onclick = () => {
+    if (!em().includes('@')) return toast('Username accounts have no email reset. Ask your app admin.');
+    sendPasswordResetEmail(auth, em()).then(() => toast('Check your email (and spam).')).catch(fail);
+  };
+  googleButton($('#g'), c => signInWithCredential(auth, c));
 });
 
 async function home() {

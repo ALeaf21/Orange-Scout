@@ -7,3 +7,4 @@ export const firebaseConfig = {
   appId: "1:54426320552:web:661afd1ec9c159c30c0c9d",
   measurementId: "G-FK3P5DRQT1"
 };
+export const googleClientId = "54426320552-s3k3eh12omtvhhkmiif5ittjgnue8va4.apps.googleusercontent.com";
