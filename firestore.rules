@@ -41,7 +41,7 @@ service cloud.firestore {
         allow create: if member() && request.resource.data.uid == request.auth.uid;
         allow update: if member() && resource.data.uid == request.auth.uid
           && request.resource.data.uid == request.auth.uid;
-        allow delete: if boss();
+        allow delete: if boss() || (member() && resource.data.uid == request.auth.uid);
       }
     }
   }
