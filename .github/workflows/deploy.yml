@@ -36,6 +36,7 @@ jobs:
         run: |
           mkdir _site
           cp index.html app.js styles.css sw.js manifest.json icon.svg _site/
+          cp -R src _site/
           node scripts/generate-config.cjs _site/config.js
       - uses: actions/upload-pages-artifact@v3
         with:

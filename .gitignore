@@ -1,2 +1,5 @@
 config.js
 _site/
+node_modules/
+firebase-debug.log
+firestore-debug.log
