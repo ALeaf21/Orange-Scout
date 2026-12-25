@@ -8,6 +8,9 @@
 *{box-sizing:border-box}
 body{margin:0;color:var(--fg);font:1rem/1.45 'Atkinson Hyperlegible',system-ui,sans-serif;background:var(--bg) radial-gradient(color-mix(in srgb,var(--fg) 14%,transparent) 1px,transparent 1px) 0 0/6px 6px}
 h1,h2,h3,summary,nav,dd,.badge,button,#toast{font-family:'Pixelify Sans',monospace}
+:root[data-font=sans] body,:root[data-font=sans] h1,:root[data-font=sans] h2,:root[data-font=sans] h3,:root[data-font=sans] summary,:root[data-font=sans] nav,:root[data-font=sans] dd,:root[data-font=sans] .badge,:root[data-font=sans] button,:root[data-font=sans] #toast{font-family:system-ui,sans-serif}
+:root[data-font=serif] body,:root[data-font=serif] h1,:root[data-font=serif] h2,:root[data-font=serif] h3,:root[data-font=serif] summary,:root[data-font=serif] nav,:root[data-font=serif] dd,:root[data-font=serif] .badge,:root[data-font=serif] button,:root[data-font=serif] #toast{font-family:Georgia,serif}
+:root[data-font=mono] body,:root[data-font=mono] h1,:root[data-font=mono] h2,:root[data-font=mono] h3,:root[data-font=mono] summary,:root[data-font=mono] nav,:root[data-font=mono] dd,:root[data-font=mono] .badge,:root[data-font=mono] button,:root[data-font=mono] #toast{font-family:monospace}
 h1{font-size:2.4rem;line-height:1.05;margin:.3em 0;overflow-wrap:anywhere}
 h2{font-size:1.4rem;margin:1.6em 0 .5em}
 h3{margin:0 0 .5em}
@@ -41,6 +44,7 @@ dd{margin:0;font-size:2.4rem}.hot{background:var(--acc);color:var(--on)}
 .sticky{position:sticky;top:4px;z-index:2}
 .badge{border:2px dashed var(--mute);color:var(--mute);padding:4px 8px}.badge.got{border:2px solid var(--fg);background:var(--acc);color:var(--on)}
 .line{display:flex;gap:14px;align-items:center;width:100%;text-align:left;margin-bottom:10px}.line span{flex:1}
+.team-row{display:flex;gap:10px;align-items:flex-start}.team-row .line{flex:1;min-width:0}
 .panel>input,.panel>button{width:100%;margin-bottom:10px}
 nav{position:fixed;z-index:3;bottom:calc(10px + env(safe-area-inset-bottom,0px));left:8px;right:8px;max-width:620px;margin:auto;display:flex;gap:6px;padding:6px;background:var(--card);border:3px solid var(--fg);border-radius:10px}
 nav button{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;font-size:.75rem;box-shadow:none}
@@ -66,6 +70,12 @@ table{border-collapse:collapse;width:100%;background:var(--card)}
 th,td{border:2px solid var(--fg);padding:9px;text-align:left;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 th{cursor:pointer;background:var(--acc);color:var(--on)}
 img{max-width:100%;max-height:160px}
+.chart-bar{height:14px;min-width:2px;background:var(--acc);margin:4px 0 10px}
+.chart-pie{width:120px;height:120px;border:2px solid var(--fg);border-radius:50%}
+.chart-line{display:block;width:100%;height:160px;border-left:2px solid var(--fg);border-bottom:2px solid var(--fg);color:var(--acc)}
+#event-filter{display:flex;flex-wrap:wrap;gap:8px 18px;border:2px solid var(--fg);margin:14px 0}
+#event-filter label,.assignment{display:flex;align-items:center;gap:6px}
+.assignment{margin:6px 0}
 #toast{position:fixed;top:64px;left:14px;right:14px;text-align:center;z-index:10;pointer-events:none}
 #toast:not(:empty){padding:12px;background:var(--acc);color:var(--on);border:3px solid #000;box-shadow:5px 5px 0 #000;font-size:1.2rem}
 @media(max-width:560px){.grid>*{grid-column:1/-1}}

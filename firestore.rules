@@ -7,29 +7,45 @@ service cloud.firestore {
     match /codes/{c} {
       allow get: if request.auth != null;
       allow create: if request.auth != null
-        && getAfter(/databases/$(db)/documents/teams/$(request.resource.data.teamId)).data.owner == request.auth.uid;
+        && getAfter(/databases/$(db)/documents/teams/$(request.resource.data.teamId)).data.owner == request.auth.uid
+        && getAfter(/databases/$(db)/documents/teams/$(request.resource.data.teamId)).data.get('deleting', false) == false;
     }
     match /teams/{t} {
       function team() { return /databases/$(db)/documents/teams/$(t); }
       function me() { return /databases/$(db)/documents/teams/$(t)/members/$(request.auth.uid); }
-      function member() { return request.auth != null && exists(me()); }
+      function teamActive() { return get(team()).data.get('deleting', false) == false; }
+      function member() { return request.auth != null && exists(me()) && teamActive(); }
       function boss() { return member() && get(me()).data.role in ['owner', 'manager']; }
+      function validEventSettings() {
+        let events = request.resource.data.get('events', {});
+        let active = request.resource.data.get('activeEventId', null);
+        return events is map && events.size() <= 10
+          && (active == null || (active is string && active in events && events[active].state == 'ready'));
+      }
+      function eventIsReady(id) {
+        let events = get(team()).data.get('events', {});
+        return id == null || (id is string && id in events && events[id].state == 'ready');
+      }
 
-      allow get: if member();
-      allow create: if request.auth != null && request.resource.data.owner == request.auth.uid;
+      allow get: if member() || (request.auth != null && resource.data.owner == request.auth.uid);
+      allow create: if request.auth != null && request.resource.data.owner == request.auth.uid
+        && request.resource.data.get('deleting', false) == false
+        && validEventSettings();
       allow update: if boss()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['form', 'allowCustom', 'color']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['form', 'allowCustom', 'color', 'events', 'activeEventId'])
+        && validEventSettings();
 
       match /members/{u} {
         allow read: if request.auth != null && (request.auth.uid == u || member());
-        allow create: if request.auth != null && request.auth.uid == u && (
+        allow create: if request.auth != null && request.auth.uid == u
+          && getAfter(team()).data.get('deleting', false) == false && (
           (request.resource.data.role == 'owner' && getAfter(team()).data.owner == u) ||
           (request.resource.data.role == 'member' && request.resource.data.code == get(team()).data.code));
         allow update: if boss() && resource.data.role != 'owner'
           && request.resource.data.role in ['manager', 'member']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
         allow delete: if boss() && resource.data.role != 'owner';
-        allow update: if request.auth.uid == u
+        allow update: if request.auth != null && request.auth.uid == u && teamActive()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
       }
       match /forms/{u} {
@@ -38,10 +54,19 @@ service cloud.firestore {
       }
       match /entries/{e} {
         allow read: if boss() || (member() && resource.data.uid == request.auth.uid);
-        allow create: if member() && request.resource.data.uid == request.auth.uid;
+        allow get: if member() && !exists(/databases/$(db)/documents/teams/$(t)/entries/$(e));
+        allow create: if member() && request.resource.data.uid == request.auth.uid
+          && eventIsReady(request.resource.data.get('eventId', null));
         allow update: if member() && resource.data.uid == request.auth.uid
-          && request.resource.data.uid == request.auth.uid;
-        allow delete: if boss();
+          && request.resource.data.uid == request.auth.uid
+          && eventIsReady(request.resource.data.get('eventId', null))
+          && (request.resource.data.get('eventId', null) == resource.data.get('eventId', null)
+            || (request.resource.data.get('eventId', null) == null
+              && !eventIsReady(resource.data.get('eventId', null))));
+        allow update: if boss()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['eventId'])
+          && eventIsReady(request.resource.data.get('eventId', null));
+        allow delete: if boss() || (member() && resource.data.uid == request.auth.uid);
       }
     }
   }
