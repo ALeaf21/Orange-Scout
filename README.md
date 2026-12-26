@@ -19,8 +19,7 @@ team when connected. Managers can customize forms and analyze submitted data.
 - Required fields, photos, timers, counters, ratings, and other form controls.
 - Team-number prefix filtering, analysis tables, scout names, charts, and CSV export.
 - Device backup and restore, themes, fonts, text sizes, colors, and rewards.
-- GitHub Pages deployment using Firebase Authentication, Cloud Firestore, and
-  a Firebase Cloud Function for owner-only team deletion.
+- GitHub Pages deployment using Firebase Authentication and Cloud Firestore.
 
 ## Run locally
 
@@ -67,8 +66,7 @@ team when connected. Managers can customize forms and analyze submitted data.
 listed below and run `node scripts/generate-config.cjs config.js`.
 For tests, install Node.js 22 or newer and run `npm ci`, then `npm test`.
 To test Firestore rules and event deletion, also install Java 21 or newer and
-run `npm run test:rules`. To test team deletion, first run `npm ci` in the
-`functions` directory, then run `npm run test:teams` from the project root.
+run `npm run test:rules`. Run `npm run test:teams` to test team deletion.
 These commands use local emulators and a demo project, not your Firebase project.
 
 ## GitHub Pages deployment
@@ -90,7 +88,7 @@ web configuration:
 Select **GitHub Actions** as the Pages deployment source. Add the Pages host
 to Firebase Authentication's authorized domains and its origin to the Google
 OAuth client. Push to `main` or run the deploy workflow manually. Deploying
-the site does not publish Firestore rules or Cloud Functions.
+the site does not publish Firestore rules.
 
 **Deploy the updated Firestore rules before publishing the app changes.** The
 event and deletion features require them. Publish the contents of
@@ -98,13 +96,10 @@ event and deletion features require them. Publish the contents of
 `npx firebase deploy --only firestore:rules --project YOUR_PROJECT_ID`.
 Review the rules and confirm the project ID before deploying.
 
-Team deletion also requires deploying the callable Cloud Function separately.
-Firebase Cloud Functions deployment requires the Blaze billing plan and may
-incur charges. Install Node.js 22, run `npm ci` in the project root and in
-`functions`, and sign in using `npx firebase login`. From the project root run
-`npx firebase deploy --only functions:deleteTeam --project YOUR_PROJECT_ID`.
-Deploy the rules first, then the function, and finally the Pages app. Without
-the function, the Delete team action will report an error.
+Team deletion runs in the browser using Firestore and does not require Cloud
+Functions or the Blaze plan. Firestore usage is subject to its quotas and
+pricing. If an older `deleteTeam` Cloud Function was previously deployed, it is
+no longer used and can be removed separately.
 
 After deploying the app, have every scout reload it online; older versions
 cannot attach new entries to events.

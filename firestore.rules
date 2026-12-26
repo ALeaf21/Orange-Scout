@@ -1,19 +1,31 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
+    function deletingTeamOwner(t) {
+      return request.auth != null
+        && get(/databases/$(db)/documents/teams/$(t)).data.owner == request.auth.uid
+        && get(/databases/$(db)/documents/teams/$(t)).data.get('deleting', false) == true;
+    }
     match /users/{u}/{rest=**} {
       allow read, write: if request.auth != null && request.auth.uid == u;
+    }
+    match /users/{u}/teams/{t} {
+      allow delete: if deletingTeamOwner(t);
     }
     match /codes/{c} {
       allow get: if request.auth != null;
       allow create: if request.auth != null
         && getAfter(/databases/$(db)/documents/teams/$(request.resource.data.teamId)).data.owner == request.auth.uid
         && getAfter(/databases/$(db)/documents/teams/$(request.resource.data.teamId)).data.get('deleting', false) == false;
+      allow delete: if deletingTeamOwner(resource.data.teamId);
     }
     match /teams/{t} {
       function team() { return /databases/$(db)/documents/teams/$(t); }
       function me() { return /databases/$(db)/documents/teams/$(t)/members/$(request.auth.uid); }
-      function teamActive() { return get(team()).data.get('deleting', false) == false; }
+      function teamActive() {
+        return get(team()).data.get('deleting', false) == false
+          && get(team()).data.get('deleted', false) == false;
+      }
       function member() { return request.auth != null && exists(me()) && teamActive(); }
       function boss() { return member() && get(me()).data.role in ['owner', 'manager']; }
       function validEventSettings() {
@@ -34,9 +46,16 @@ service cloud.firestore {
       allow update: if boss()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['form', 'allowCustom', 'color', 'events', 'activeEventId'])
         && validEventSettings();
+      allow update: if request.auth != null && resource.data.owner == request.auth.uid
+        && resource.data.get('deleting', false) == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting'])
+        && request.resource.data.deleting == true;
+      allow update: if deletingTeamOwner(t)
+        && request.resource.data.keys().hasOnly(['deleted'])
+        && request.resource.data.deleted == true;
 
       match /members/{u} {
-        allow read: if request.auth != null && (request.auth.uid == u || member());
+        allow read: if deletingTeamOwner(t) || (request.auth != null && (request.auth.uid == u || member()));
         allow create: if request.auth != null && request.auth.uid == u
           && getAfter(team()).data.get('deleting', false) == false && (
           (request.resource.data.role == 'owner' && getAfter(team()).data.owner == u) ||
@@ -44,16 +63,17 @@ service cloud.firestore {
         allow update: if boss() && resource.data.role != 'owner'
           && request.resource.data.role in ['manager', 'member']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
-        allow delete: if boss() && resource.data.role != 'owner';
+        allow delete: if deletingTeamOwner(t) || (boss() && resource.data.role != 'owner');
         allow update: if request.auth != null && request.auth.uid == u && teamActive()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
       }
       match /forms/{u} {
-        allow read: if member() && (request.auth.uid == u || boss());
+        allow read: if deletingTeamOwner(t) || (member() && (request.auth.uid == u || boss()));
         allow write: if member() && request.auth.uid == u && get(team()).data.allowCustom;
+        allow delete: if deletingTeamOwner(t);
       }
       match /entries/{e} {
-        allow read: if boss() || (member() && resource.data.uid == request.auth.uid);
+        allow read: if deletingTeamOwner(t) || boss() || (member() && resource.data.uid == request.auth.uid);
         allow get: if member() && !exists(/databases/$(db)/documents/teams/$(t)/entries/$(e));
         allow create: if member() && request.resource.data.uid == request.auth.uid
           && eventIsReady(request.resource.data.get('eventId', null));
@@ -66,7 +86,7 @@ service cloud.firestore {
         allow update: if boss()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['eventId'])
           && eventIsReady(request.resource.data.get('eventId', null));
-        allow delete: if boss() || (member() && resource.data.uid == request.auth.uid);
+        allow delete: if deletingTeamOwner(t) || boss() || (member() && resource.data.uid == request.auth.uid);
       }
     }
   }

@@ -22,15 +22,15 @@ Only the team owner sees **Delete team** next to their team on the home page.
 While online, select it and type the exact team name to confirm. This
 permanently deletes the shared team, members, submitted entries, forms, events,
 and join code for everyone. Members lose access; a manager cannot delete the
-team. The administrator must first deploy the Cloud Function and Firestore
-rules described in the README.
+team. The administrator must first publish the Firestore rules described in
+the README. No Cloud Function or Blaze plan is required.
 
 Offline entries and cached copies on devices cannot be remotely erased. Save
 any needed backups before deletion; those entries cannot be submitted to the
 deleted team. If deletion is interrupted, the owner can choose **Resume
-deletion** on the home page. The team is unavailable during cleanup.
-If cleanup was forcibly interrupted, retry after a few minutes while the
-previous deletion lock expires.
+deletion** on the home page. The team is unavailable during cleanup. A minimal
+deleted marker remains to prevent the team ID from being reused. Subcollections
+added outside the app require an administrator to remove them separately.
 
 ## Events
 

@@ -37,6 +37,21 @@ beforeEach(async () => {
   });
 });
 
+test('team creation and joining still work with deletion rules', async () => {
+  const creator = db('creator'), created = doc(creator, 'teams', 'new-team');
+  const batch = writeBatch(creator);
+  batch.set(created, { name: 'New', owner: 'creator', code: 'NEW123', form: [], allowCustom: true });
+  batch.set(doc(creator, 'teams', 'new-team', 'members', 'creator'), { role: 'owner', name: 'Creator', code: 'NEW123' });
+  batch.set(doc(creator, 'codes', 'NEW123'), { teamId: 'new-team' });
+  batch.set(doc(creator, 'users', 'creator', 'teams', 'new-team'), { name: 'New' });
+  await assertSucceeds(batch.commit());
+  const scout = db('new-scout');
+  await assertSucceeds(setDoc(doc(scout, 'teams', 'new-team', 'members', 'new-scout'), {
+    role: 'member', name: 'Scout', code: 'NEW123'
+  }));
+  await assertSucceeds(getDoc(doc(scout, 'teams', 'new-team')));
+});
+
 test('only managers can manage events and no team can exceed ten', async () => {
   await assertFails(updateDoc(teamRef('scout'), { activeEventId: 'other' }));
   await assertSucceeds(updateDoc(teamRef('manager'), { activeEventId: 'other' }));

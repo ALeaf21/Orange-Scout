@@ -1,6 +1,6 @@
 # High-level architecture
 
-Orange-Scout uses a static browser frontend and a Firebase Cloud Function.
+Orange-Scout uses a static browser frontend and Firestore security rules.
 GitHub Actions copies the frontend files, generates the public `config.js`,
 and publishes them to GitHub Pages.
 
@@ -10,8 +10,7 @@ Browser / installed web app
   |-- Service worker: caches application files for offline use
   |-- localStorage: entries, preferences, cached team information
   |-- Firebase Authentication: sign-in and identity
-  |-- Cloud Firestore: teams, members, forms, entries, and user team indexes
-  `-- Callable Cloud Function: owner-authorized team deletion
+  `-- Cloud Firestore: teams, members, forms, entries, and user team indexes
 ```
 
 `app.js` connects navigation and user interactions to Firebase and local
@@ -40,13 +39,13 @@ their members, forms, and entries are under `teams/{teamId}`. Join codes map
 to teams under `codes`. A JSON backup covers local entries only and is not a
 server backup.
 
-The `deleteTeam` callable function verifies the authenticated user is the
-team owner, marks the team as deleting to block further writes, and removes
-member indexes, team subcollections, the join code, and the team document.
-If cleanup is interrupted, the owner can retry; other users cannot modify the
-team while cleanup is pending. A time-limited lease prevents simultaneous
-deletions; a forced termination may delay a retry until the lease expires.
-Local device copies remain outside its reach.
+Team deletion runs in the owner's browser. Firestore rules allow only the owner
+to mark the team as deleting and remove its app-managed data, member indexes,
+and join code. The owner can retry interrupted cleanup while other team writes
+remain blocked. A minimal deleted marker prevents reuse of the team ID and
+access to any orphaned data; non-application subcollections added by an
+administrator require separate cleanup. Do not remove the marker while any
+orphaned data remains. Local device copies remain outside its reach.
 Stale indexes belonging to previously removed members are cleaned when those
 members next load their team list online.
 

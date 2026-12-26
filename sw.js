@@ -1,6 +1,6 @@
-const CACHE = 'orange-scout-v10';
+const CACHE = 'orange-scout-v11';
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.json', 'icon.svg', 'src/forms/definitions.js', 'src/forms/render.js', 'src/components/data.js', 'src/components/charts.js', 'src/components/events.js', SDK + 'app.js', SDK + 'auth.js', SDK + 'firestore.js', SDK + 'functions.js'];
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.json', 'icon.svg', 'src/forms/definitions.js', 'src/forms/render.js', 'src/components/data.js', 'src/components/charts.js', 'src/components/events.js', 'src/components/teams.js', SDK + 'app.js', SDK + 'auth.js', SDK + 'firestore.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(Promise.all([
   caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('orange-scout-') && key !== CACHE).map(key => caches.delete(key)))),

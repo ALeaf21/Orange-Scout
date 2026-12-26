@@ -2,139 +2,145 @@ import { before, beforeEach, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { initializeApp, deleteApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from 'firebase/auth';
-import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'firebase/functions';
-import { doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { doc, collection, getDoc, getDocsFromServer, setDoc, updateDoc, deleteDoc, runTransaction, query, limit, writeBatch } from 'firebase/firestore';
+import { deleteTeam } from '../src/components/teams.js';
 
-let environment, owner, manager, member, unauthenticated;
-const apps = [];
-const projectId = 'demo-orange-scout';
+let environment;
 const teamId = 'team1';
-const config = { projectId, apiKey: 'demo-key', authDomain: `${projectId}.firebaseapp.com`, appId: 'demo-app' };
-
-async function account(name) {
-  const app = initializeApp(config, name);
-  apps.push(app);
-  const auth = getAuth(app);
-  connectAuthEmulator(auth, `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}`, { disableWarnings: true });
-  const credential = await createUserWithEmailAndPassword(auth, `${name}@example.test`, 'test-password-123');
-  const functions = getFunctions(app, 'us-central1');
-  connectFunctionsEmulator(functions, '127.0.0.1', 5001);
-  return { uid: credential.user.uid, call: httpsCallable(functions, 'deleteTeam', { timeout: 60000 }) };
-}
+const api = { doc, collection, getDocsFromServer, runTransaction, query, limit, writeBatch };
+const db = uid => environment.authenticatedContext(uid).firestore();
+const teamRef = uid => doc(db(uid), 'teams', teamId);
 
 before(async () => {
   environment = await initializeTestEnvironment({
-    projectId,
+    projectId: 'demo-orange-scout',
     firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') }
   });
-  [owner, manager, member] = await Promise.all(['owner', 'manager', 'member'].map(account));
-  const anonymousApp = initializeApp(config, 'unauthenticated');
-  apps.push(anonymousApp);
-  const functions = getFunctions(anonymousApp, 'us-central1');
-  connectFunctionsEmulator(functions, '127.0.0.1', 5001);
-  unauthenticated = httpsCallable(functions, 'deleteTeam', { timeout: 60000 });
 });
-after(async () => {
-  if (environment) await environment.cleanup();
-  await Promise.all(apps.map(deleteApp));
-});
+after(async () => { if (environment) await environment.cleanup(); });
 beforeEach(async () => {
   await environment.clearFirestore();
   await environment.withSecurityRulesDisabled(async context => {
-    const db = context.firestore(), batch = writeBatch(db);
-    batch.set(doc(db, 'teams', teamId), { name: 'Team', owner: owner.uid, code: 'ABC123', form: [], allowCustom: true });
-    batch.set(doc(db, 'codes', 'ABC123'), { teamId });
-    for (const [uid, role] of [[owner.uid, 'owner'], [manager.uid, 'manager'], [member.uid, 'member']]) {
-      batch.set(doc(db, 'teams', teamId, 'members', uid), { role, name: role });
-      batch.set(doc(db, 'users', uid, 'teams', teamId), { name: 'Team' });
+    const admin = context.firestore(), batch = writeBatch(admin);
+    batch.set(doc(admin, 'teams', teamId), { name: 'Team', owner: 'owner', code: 'ABC123', form: [], allowCustom: true });
+    batch.set(doc(admin, 'codes', 'ABC123'), { teamId });
+    for (const [uid, role] of [['owner', 'owner'], ['manager', 'manager'], ['member', 'member']]) {
+      batch.set(doc(admin, 'teams', teamId, 'members', uid), { role, name: role });
+      batch.set(doc(admin, 'users', uid, 'teams', teamId), { name: 'Team' });
     }
-    batch.set(doc(db, 'teams', teamId, 'entries', 'entry1'), { uid: member.uid });
-    batch.set(doc(db, 'teams', teamId, 'forms', member.uid), { form: [] });
+    batch.set(doc(admin, 'teams', teamId, 'entries', 'entry1'), { uid: 'member' });
+    batch.set(doc(admin, 'teams', teamId, 'forms', 'member'), { form: [] });
     await batch.commit();
   });
 });
 
-test('only the owner can delete a team', async () => {
-  await assert.rejects(unauthenticated({ teamId }), error => error.code === 'functions/unauthenticated');
-  await assert.rejects(manager.call({ teamId }), error => error.code === 'functions/permission-denied');
-  await assert.rejects(member.call({ teamId }), error => error.code === 'functions/permission-denied');
-  await assert.rejects(owner.call({ teamId: '../other' }), error => error.code === 'functions/invalid-argument');
-  await environment.withSecurityRulesDisabled(async context => {
-    const saved = await getDoc(doc(context.firestore(), 'teams', teamId));
-    assert.equal(saved.data().deleting, undefined);
-  });
+test('only the owner can start deletion and no one can delete the team document', async () => {
+  const anonymous = environment.unauthenticatedContext().firestore();
+  await assertFails(updateDoc(doc(anonymous, 'teams', teamId), { deleting: true }));
+  await assertFails(updateDoc(teamRef('outsider'), { deleting: true }));
+  await assertFails(updateDoc(teamRef('manager'), { deleting: true }));
+  await assertFails(updateDoc(teamRef('member'), { deleting: true }));
+  await assertFails(updateDoc(teamRef('owner'), { deleting: true, owner: 'manager' }));
+  await assertFails(deleteDoc(teamRef('owner')));
+  await assertSucceeds(updateDoc(teamRef('owner'), { deleting: true }));
+  await assertFails(deleteDoc(teamRef('owner')));
+  await assertFails(updateDoc(teamRef('owner'), { deleting: false }));
+  await assertFails(setDoc(doc(db('member'), 'teams', teamId, 'entries', 'new'), { uid: 'member' }));
+  await assertFails(deleteDoc(doc(db('manager'), 'users', 'member', 'teams', teamId)));
+  await assertFails(deleteDoc(doc(db('manager'), 'codes', 'ABC123')));
 });
 
-test('owner deletion removes team data, join code, and every member index', async () => {
+test('a deleted marker blocks access even if a member document was left behind', async () => {
+  await updateDoc(teamRef('owner'), { deleting: true });
+  await setDoc(teamRef('owner'), { deleted: true });
+  await assertFails(getDoc(doc(db('member'), 'teams', teamId, 'entries', 'entry1')));
+  await assertFails(setDoc(doc(db('member'), 'teams', teamId, 'entries', 'new'), { uid: 'member' }));
+  await assertFails(setDoc(teamRef('member'), { owner: 'member', name: 'Reused' }));
+});
+
+test('owner deletion removes team data and member indexes without affecting another team', async () => {
   await environment.withSecurityRulesDisabled(async context => {
-    const db = context.firestore(), batch = writeBatch(db);
-    for (let i = 0; i < 205; i++) {
+    const admin = context.firestore(), batch = writeBatch(admin);
+    for (let i = 0; i < 25; i++) {
       const uid = `extra${i}`;
-      batch.set(doc(db, 'teams', teamId, 'members', uid), { role: 'member' });
-      batch.set(doc(db, 'users', uid, 'teams', teamId), { name: 'Team' });
+      batch.set(doc(admin, 'teams', teamId, 'members', uid), { role: 'member' });
+      batch.set(doc(admin, 'users', uid, 'teams', teamId), { name: 'Team' });
+      batch.set(doc(admin, 'teams', teamId, 'entries', `entry${i + 2}`), { uid });
     }
-    batch.set(doc(db, 'teams', teamId, 'entries', 'entry1', 'nested', 'child'), { value: 1 });
-    batch.set(doc(db, 'teams', teamId, 'entries', 'missing-parent', 'nested', 'child'), { value: 1 });
-    batch.set(doc(db, 'teams', teamId, 'members', owner.uid, 'nested', 'child'), { value: 1 });
-    batch.set(doc(db, 'teams', teamId, 'members', manager.uid, 'nested', 'child'), { value: 1 });
+    batch.set(doc(admin, 'teams', 'other'), { owner: 'other-owner', name: 'Other' });
+    batch.set(doc(admin, 'users', 'member', 'teams', 'other'), { name: 'Other' });
     await batch.commit();
   });
-  const result = await owner.call({ teamId });
-  assert.equal(result.data.deleted, true);
+  await deleteTeam(db('owner'), teamId, 'owner', api);
   await environment.withSecurityRulesDisabled(async context => {
-    const db = context.firestore();
+    const admin = context.firestore();
+    assert.deepEqual((await getDoc(doc(admin, 'teams', teamId))).data(), { deleted: true });
     for (const path of [
-      ['teams', teamId], ['codes', 'ABC123'], ['teams', teamId, 'members', owner.uid],
-      ['teams', teamId, 'members', manager.uid], ['teams', teamId, 'members', 'extra204'],
-      ['teams', teamId, 'members', owner.uid, 'nested', 'child'],
-      ['teams', teamId, 'members', manager.uid, 'nested', 'child'],
-      ['users', owner.uid, 'teams', teamId], ['users', manager.uid, 'teams', teamId],
-      ['users', member.uid, 'teams', teamId], ['users', 'extra204', 'teams', teamId],
-      ['teams', teamId, 'entries', 'entry1'], ['teams', teamId, 'entries', 'entry1', 'nested', 'child'],
-      ['teams', teamId, 'entries', 'missing-parent', 'nested', 'child'],
-      ['teams', teamId, 'forms', member.uid]
-    ]) assert.equal((await getDoc(doc(db, ...path))).exists(), false, path.join('/'));
+      ['codes', 'ABC123'], ['teams', teamId, 'members', 'owner'],
+      ['teams', teamId, 'members', 'manager'], ['teams', teamId, 'members', 'extra24'],
+      ['users', 'owner', 'teams', teamId], ['users', 'manager', 'teams', teamId],
+      ['users', 'member', 'teams', teamId], ['users', 'extra24', 'teams', teamId],
+      ['teams', teamId, 'entries', 'entry1'], ['teams', teamId, 'entries', 'entry26'],
+      ['teams', teamId, 'forms', 'member']
+    ]) assert.equal((await getDoc(doc(admin, ...path))).exists(), false, path.join('/'));
+    assert.equal((await getDoc(doc(admin, 'teams', 'other'))).exists(), true);
+    assert.equal((await getDoc(doc(admin, 'users', 'member', 'teams', 'other'))).exists(), true);
+  });
+  await assertFails(setDoc(teamRef('member'), { owner: 'member', name: 'Reused' }));
+});
+
+test('interrupted deletion keeps the owner able to resume and blocks other writes', async () => {
+  await environment.withSecurityRulesDisabled(async context => {
+    const admin = context.firestore(), batch = writeBatch(admin);
+    for (let i = 0; i < 12; i++) {
+      const uid = `extra${String(i).padStart(2, '0')}`;
+      batch.set(doc(admin, 'teams', teamId, 'members', uid), { role: 'member' });
+      batch.set(doc(admin, 'users', uid, 'teams', teamId), { name: 'Team' });
+    }
+    await batch.commit();
+  });
+  let commits = 0;
+  const interrupted = { ...api, writeBatch: store => {
+    const batch = writeBatch(store);
+    return {
+      delete: ref => batch.delete(ref),
+      commit: () => ++commits === 4 ? Promise.reject(new Error('Simulated interruption')) : batch.commit()
+    };
+  } };
+  await assert.rejects(deleteTeam(db('owner'), teamId, 'owner', interrupted), /Simulated interruption/);
+  assert.equal((await getDoc(teamRef('owner'))).data().deleting, true);
+  assert.equal((await getDoc(doc(db('owner'), 'users', 'owner', 'teams', teamId))).exists(), true);
+  assert.equal((await getDoc(doc(db('owner'), 'teams', teamId, 'members', 'owner'))).exists(), true);
+  await environment.withSecurityRulesDisabled(async context => {
+    assert.equal((await getDoc(doc(context.firestore(), 'teams', teamId, 'members', 'extra00'))).exists(), false);
+  });
+  await assertFails(getDoc(teamRef('member')));
+  await assertFails(setDoc(doc(db('member'), 'teams', teamId, 'entries', 'new'), { uid: 'member' }));
+  await assertFails(updateDoc(doc(db('member'), 'teams', teamId, 'members', 'member'), { name: 'Changed' }));
+  await deleteTeam(db('owner'), teamId, 'owner', api);
+  await environment.withSecurityRulesDisabled(async context => {
+    assert.deepEqual((await getDoc(doc(context.firestore(), 'teams', teamId))).data(), { deleted: true });
   });
 });
 
-test('interrupted deletion blocks writes and the owner can resume it', async () => {
-  await environment.withSecurityRulesDisabled(async context => {
-    await updateDoc(doc(context.firestore(), 'teams', teamId), { deleting: true });
-  });
-  const ownerDb = environment.authenticatedContext(owner.uid).firestore();
-  const memberDb = environment.authenticatedContext(member.uid).firestore();
-  await assertSucceeds(getDoc(doc(ownerDb, 'teams', teamId)));
-  await assertFails(getDoc(doc(memberDb, 'teams', teamId)));
-  await assertFails(setDoc(doc(memberDb, 'teams', teamId, 'entries', 'new'), { uid: member.uid }));
-  await assertFails(updateDoc(doc(memberDb, 'teams', teamId, 'members', member.uid), { name: 'Changed' }));
-  await assertFails(setDoc(doc(ownerDb, 'codes', 'OTHER'), { teamId }));
-  assert.equal((await owner.call({ teamId })).data.deleted, true);
-});
-
-test('an active deletion lease blocks concurrent deletion and an expired lease can be resumed', async () => {
-  await environment.withSecurityRulesDisabled(async context => {
-    await updateDoc(doc(context.firestore(), 'teams', teamId), {
-      deleting: true, deletionLease: { token: 'other-worker', until: Date.now() + 60000 }
-    });
-  });
-  await assert.rejects(owner.call({ teamId }), error => error.code === 'functions/resource-exhausted');
-  await environment.withSecurityRulesDisabled(async context => {
-    await updateDoc(doc(context.firestore(), 'teams', teamId), {
-      deletionLease: { token: 'old-worker', until: Date.now() - 1 }
-    });
-  });
-  assert.equal((await owner.call({ teamId })).data.deleted, true);
-});
-
-test('deletion preserves a join code that points to a different team', async () => {
+test('only the owner can run cleanup, and a join code reassigned to another team is preserved', async () => {
+  await assert.rejects(deleteTeam(db('manager'), teamId, 'manager', api), /Only the team owner/);
+  await assert.rejects(deleteTeam(db('member'), teamId, 'member', api), /Only the team owner/);
   await environment.withSecurityRulesDisabled(async context => {
     await setDoc(doc(context.firestore(), 'codes', 'ABC123'), { teamId: 'another-team' });
   });
-  assert.equal((await owner.call({ teamId })).data.deleted, true);
+  await deleteTeam(db('owner'), teamId, 'owner', api);
+  assert.equal((await getDoc(doc(db('owner'), 'codes', 'ABC123'))).data().teamId, 'another-team');
+});
+
+test('deletion succeeds if the join code or a member index is already missing', async () => {
   await environment.withSecurityRulesDisabled(async context => {
-    const code = await getDoc(doc(context.firestore(), 'codes', 'ABC123'));
-    assert.equal(code.data().teamId, 'another-team');
+    const admin = context.firestore();
+    await deleteDoc(doc(admin, 'codes', 'ABC123'));
+    await deleteDoc(doc(admin, 'users', 'member', 'teams', teamId));
+  });
+  await deleteTeam(db('owner'), teamId, 'owner', api);
+  await environment.withSecurityRulesDisabled(async context => {
+    assert.deepEqual((await getDoc(doc(context.firestore(), 'teams', teamId))).data(), { deleted: true });
   });
 });
