@@ -1,6 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithCredential, linkWithCredential, EmailAuthProvider, updatePassword, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { initializeFirestore, persistentLocalCache, doc, collection, getDoc, getDocFromServer, getDocs, getDocsFromServer, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, query, where, limit } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import * as cfg from "./config.js";
 import { F, DEFAULT, TYPES, HASOPT, LAYOUT } from "./src/forms/definitions.js";
@@ -8,11 +7,11 @@ import { teamMatches, formKind, parseBackup, mergeBackup } from "./src/component
 import { charts } from "./src/components/charts.js";
 import { esc, fields, shrink } from "./src/forms/render.js";
 import { addEvent, deleteEvent, eventForSubmission, eventName, usableEvents } from "./src/components/events.js";
+import { deleteTeam } from "./src/components/teams.js";
 const { firebaseConfig } = cfg;
 
 const fb = initializeApp(firebaseConfig), auth = getAuth(fb);
 const db = initializeFirestore(fb, { localCache: persistentLocalCache() });
-const removeTeam = httpsCallable(getFunctions(fb), 'deleteTeam', { timeout: 600000 });
 const $ = s => document.querySelector(s);
 const id = () => Math.random().toString(36).slice(2, 10);
 const toast = m => { $('#toast').textContent = m; setTimeout(() => $('#toast').textContent = '', 3500); };
@@ -224,7 +223,7 @@ async function home() {
       if (answer !== team.name) return toast('Team name did not match. Nothing was deleted.');
       document.querySelectorAll('[data-delete-team]').forEach(b => b.disabled = true);
       try {
-        await removeTeam({ teamId: team.id });
+        await deleteTeam(db, team.id, uid, { doc, collection, getDocsFromServer, query, limit, writeBatch, runTransaction });
       } catch (error) {
         if (user?.uid === uid && $('#make')) await home();
         return toast('Team deletion failed. Retry if deletion was interrupted: ' + error.message);
